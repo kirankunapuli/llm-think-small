@@ -77,3 +77,43 @@ def test_the_kaggle_disk_check_unpacks_disk_usage_correctly(tmp_path):
     scope: dict = {"shutil": shutil, "pathlib": pathlib_module}
     exec(block.replace("/kaggle/working", str(tmp_path)), scope)
     assert scope["usage"].total > 0
+
+
+def _load_secret_helper(path, monkeypatch, client_name):
+    """Execute the notebook's real `_secret` helper with a stand-in kaggle_secrets module."""
+    import sys
+    import types
+
+    source = _source(path)
+    start = source.index("def _secret(name):")
+    end = source.index("def _in_repo():")
+
+    module = types.ModuleType("kaggle_secrets")
+
+    class Client:
+        def get_secret(self, name):
+            return f"value-of-{name}"
+
+    setattr(module, client_name, Client)
+    monkeypatch.setitem(sys.modules, "kaggle_secrets", module)
+    monkeypatch.setitem(sys.modules, "google.colab", None)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+
+    scope: dict = {"os": __import__("os")}
+    exec(source[start:end], scope)
+    return scope["_secret"]
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=IDS)
+@pytest.mark.parametrize("client_name", ["UserSecretsClient", "UserSecretClient"])
+def test_secret_helper_reads_kaggle_secrets(path, monkeypatch, client_name):
+    """Kaggle's class is `UserSecretsClient`; a wrong name fails silently and breaks the clone."""
+    secret = _load_secret_helper(path, monkeypatch, client_name)
+    assert secret("GH_TOKEN") == "value-of-GH_TOKEN"
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=IDS)
+def test_secret_helper_prefers_the_environment(path, monkeypatch):
+    secret = _load_secret_helper(path, monkeypatch, "UserSecretsClient")
+    monkeypatch.setenv("GH_TOKEN", "from-env")
+    assert secret("GH_TOKEN") == "from-env"
