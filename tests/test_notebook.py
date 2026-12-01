@@ -61,4 +61,19 @@ def test_the_kaggle_copy_pins_training_to_one_gpu():
     """Two T4s invite DataParallel across Unsloth's patched kernels."""
     source = _source(ROOT / "notebooks" / "kaggle_train.ipynb")
     assert 'os.environ["CUDA_VISIBLE_DEVICES"] = "0"' in source
-    assert source.index("CUDA_VISIBLE_DEVICES") < source.index("import shutil, torch")
+    assert source.index("CUDA_VISIBLE_DEVICES") < source.index("import pathlib, shutil, torch")
+
+
+def test_the_kaggle_disk_check_unpacks_disk_usage_correctly(tmp_path):
+    """shutil.disk_usage returns a named tuple of three; `free, total =` raises ValueError."""
+    source = _source(ROOT / "notebooks" / "kaggle_train.ipynb")
+    start = source.index("workdir = ")
+    block = source[start : source.index("print(f\"{workdir} free", start)]
+    block = block + 'print(f"{workdir} free {usage.free / 1e9:.1f} GB of {usage.total / 1e9:.1f} GB")'
+
+    import pathlib as pathlib_module
+    import shutil
+
+    scope: dict = {"shutil": shutil, "pathlib": pathlib_module}
+    exec(block.replace("/kaggle/working", str(tmp_path)), scope)
+    assert scope["usage"].total > 0
