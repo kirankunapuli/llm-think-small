@@ -41,6 +41,20 @@ class Delimiters:
     terminator: str  # the token text that ends the assistant turn
 
 
+def text_tokenizer(tok):
+    """The text tokenizer inside a multimodal processor.
+
+    Gemma 4 ships as a processor, and calling a processor with a bare string routes through
+    ``prepare_inputs_layout``, which reads the string as an image source and dies in base64:
+    "Got <bos><|turn>system ... Failed with Incorrect padding". Training only ever passes
+    text, so the processor is unwrapped once here rather than at every call site.
+    """
+    inner = getattr(tok, "tokenizer", None)
+    if inner is not None and not hasattr(tok, "vocab_size"):
+        return inner
+    return tok
+
+
 def template_delimiters(tokenizer, system: str = SYSTEM_PROMPT) -> Delimiters:
     """Recover the assistant header and turn terminator from a chat template.
 
@@ -51,6 +65,7 @@ def template_delimiters(tokenizer, system: str = SYSTEM_PROMPT) -> Delimiters:
     A marker string that cannot appear in the template is appended to the assistant turn and
     then diffed out, which is cheaper and more robust than parsing Jinja.
     """
+    tokenizer = text_tokenizer(tokenizer)
     probe = "ZQXJKV"
     two = [
         {"role": "system", "content": system},
@@ -86,6 +101,7 @@ def render_target(steps: list[str], answer: str) -> str:
 
 def render_prompt(tokenizer, question: str) -> str:
     """The chat-template text the model sees before it starts its own turn."""
+    tokenizer = text_tokenizer(tokenizer)
     return tokenizer.apply_chat_template(
         [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -135,6 +151,7 @@ def build_example(
     An over-long target raises. Truncating it would cut the `<answer>` block, which deletes
     the label and leaves a row that trains the model to ramble and stop.
     """
+    tokenizer = text_tokenizer(tokenizer)
     delims = delimiters or template_delimiters(tokenizer)
     prompt = render_prompt(tokenizer, question)
     target = render_target(steps, answer) + delims.terminator
@@ -215,6 +232,7 @@ def build_text_dataset(
     length check stays here: the trainer truncates an over-long row without a word, which
     cuts the answer block and trains the model to stop before it gives one.
     """
+    tokenizer = text_tokenizer(tokenizer)
     delims = template_delimiters(tokenizer)
     encoded, skipped = [], []
     for row in rows:

@@ -142,7 +142,7 @@ def evaluate(args) -> dict:
         rows = rows[: args.limit]
     print(f"{len(rows)} held-out rows from {args.data}")
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    tokenizer = fmt.text_tokenizer(AutoTokenizer.from_pretrained(args.model))
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"

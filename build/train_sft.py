@@ -50,6 +50,25 @@ import sys
 import time
 from pathlib import Path
 
+
+def backend_from_argv(argv: list[str]) -> str:
+    """The backend before argparse runs, so Unsloth can be imported ahead of TRL."""
+    for index, arg in enumerate(argv):
+        if arg == "--backend" and index + 1 < len(argv):
+            return argv[index + 1]
+        if arg.startswith("--backend="):
+            return arg.split("=", 1)[1]
+    return "unsloth"
+
+
+# Unsloth patches transformers and TRL at import time, so it has to be first. Imported here
+# rather than at the top of a function because by the time `main` runs the modules are held.
+if backend_from_argv(sys.argv) == "unsloth":
+    try:
+        import unsloth  # noqa: F401  (patches torch/transformers/trl on import)
+    except ImportError:
+        pass  # load_unsloth reports the missing install with the right message
+
 import torch
 from datasets import Dataset
 from transformers import (
@@ -66,6 +85,16 @@ import reason_data  # noqa: E402
 import reasoning_format as fmt  # noqa: E402
 
 DEFAULT_MODEL = "unsloth/gemma-4-E2B-it"
+
+# Unsloth refuses float16 for Gemma 4 and silently substitutes float32, which is the safe
+# choice on Turing but roughly triples activation memory. Naming the choice here lets a run
+# that runs out of VRAM at float32 be retried rather than guessed at.
+COMPUTE_DTYPES = {
+    "auto": None,
+    "float32": torch.float32,
+    "float16": torch.float16,
+    "bfloat16": torch.bfloat16,
+}
 
 
 def read_jsonl(path: str | Path) -> list[dict]:
@@ -208,7 +237,7 @@ def load_unsloth(model_name: str, args):
     model, tokenizer = fast.from_pretrained(
         model_name=model_name,
         max_seq_length=args.max_len,
-        dtype=None,  # Unsloth picks float16 on Turing, bfloat16 on Ampere and newer
+        dtype=COMPUTE_DTYPES[args.compute_dtype],  # auto: Unsloth's own rule
         load_in_4bit=torch.cuda.is_available() and not args.no_4bit,
         full_finetuning=False,
         use_gradient_checkpointing=checkpointing,
@@ -256,6 +285,22 @@ def _accept(desired: dict, target, what: str) -> dict:
     if dropped:
         print(f"note: installed version does not accept {dropped} on {what}; dropped them")
     return resolved
+
+
+def describe_dtype(model, fallback: torch.dtype) -> str:
+    """The dtype the forward pass runs in.
+
+    A 4-bit model stores its weights as uint8, so the parameter dtype answers a different
+    question than the one being asked. The model dtype, then the declared config dtype,
+    then the dtype this script asked for.
+    """
+    dtype = getattr(model, "dtype", None)
+    if isinstance(dtype, torch.dtype) and dtype.is_floating_point:
+        return str(dtype).replace("torch.", "")
+    declared = getattr(model.config, "torch_dtype", None)
+    if declared is not None:
+        return str(declared).replace("torch.", "")
+    return str(fallback).replace("torch.", "")
 
 
 def build_config(args, total_steps: int) -> SFTConfig:
@@ -317,6 +362,12 @@ def main() -> None:
     parser.add_argument("--push-to", default="", help="HF model repo that receives the adapter")
     parser.add_argument("--no-4bit", action="store_true", help="disable QLoRA even on CUDA")
     parser.add_argument(
+        "--compute-dtype",
+        choices=sorted(COMPUTE_DTYPES),
+        default="auto",
+        help="auto lets Unsloth choose; it substitutes float32 for Gemma 4 (Turing has no bf16)",
+    )
+    parser.add_argument(
         "--gradient-checkpointing",
         action=argparse.BooleanOptionalAction,
         default=torch.cuda.is_available(),
@@ -345,11 +396,14 @@ def main() -> None:
     dtype = pick_dtype()
     if args.backend == "unsloth":
         model, tokenizer = load_unsloth(args.model, args)
-        reported_dtype = str(next(model.parameters()).dtype).replace("torch.", "")
     else:
         tokenizer = AutoTokenizer.from_pretrained(args.model)
         model, _ = load_plain(args.model, dtype, args)
-        reported_dtype = str(dtype).replace("torch.", "")
+    # FastModel returns the multimodal processor for Gemma 4, and a processor called with a
+    # plain string reads it as an image and dies in base64. Everything below is text.
+    tokenizer = fmt.text_tokenizer(tokenizer)
+    reported_dtype = describe_dtype(model, dtype)
+    print(f"compute dtype: {reported_dtype}")
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
@@ -411,7 +465,15 @@ def main() -> None:
     resume = args.resume and any(Path(args.out).glob("checkpoint-*"))
     if args.resume and not resume:
         print(f"note: --resume requested but no checkpoint in {args.out}; starting fresh")
-    trainer.train(resume_from_checkpoint=resume or None)
+    try:
+        trainer.train(resume_from_checkpoint=resume or None)
+    except torch.cuda.OutOfMemoryError:
+        print(
+            "\nout of VRAM. Rerun with --batch-size 1 --grad-accum 16. If it still fails, "
+            "try --compute-dtype float16: Unsloth substitutes float32 for Gemma 4 on Turing, "
+            "which roughly triples activation memory."
+        )
+        raise
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

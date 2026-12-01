@@ -214,3 +214,41 @@ def test_build_text_dataset_reports_over_long_rows_instead_of_truncating(tok):
     )
     assert len(encoded) == 1
     assert "max_len=80" in skipped[0]["reason"]
+
+
+class FakeProcessor:
+    """What `FastModel` returns for Gemma 4: a wrapper that reads strings as images.
+
+    Calling it with text raises exactly what transformers raises, which is what makes this
+    a regression test for the Kaggle run instead of a restatement of the wrapper.
+    """
+
+    def __init__(self, tokenizer):
+        self.tokenizer = tokenizer
+
+    def __call__(self, *args, **kwargs):
+        raise ValueError(
+            "Incorrect image source. Must be a valid URL ... Failed with Incorrect padding"
+        )
+
+    def apply_chat_template(self, *args, **kwargs):
+        return self.tokenizer.apply_chat_template(*args, **kwargs)
+
+
+def test_text_tokenizer_unwraps_a_multimodal_processor(tok):
+    assert fmt.text_tokenizer(FakeProcessor(tok)) is tok
+
+
+def test_text_tokenizer_leaves_a_tokenizer_alone(tok):
+    assert fmt.text_tokenizer(tok) is tok
+
+
+def test_build_text_dataset_accepts_a_processor(tok):
+    rows = [{"question": "what is 1 + 1", "steps": ["1 + 1 = 2"], "answer": "2"}]
+
+    encoded, skipped = fmt.build_text_dataset(
+        FakeProcessor(tok), rows, max_len=512, verbose=False
+    )
+
+    assert not skipped
+    assert encoded[0]["text"].startswith("<sys>")

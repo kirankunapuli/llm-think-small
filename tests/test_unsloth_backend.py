@@ -46,6 +46,7 @@ def args(**overrides):
         seed=13,
         gradient_checkpointing=True,
         no_4bit=False,
+        compute_dtype="auto",
     )
     base.update(overrides)
     return types.SimpleNamespace(**base)
@@ -93,3 +94,36 @@ def test_a_missing_unsloth_says_how_to_install_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "unsloth", None)
     with pytest.raises(SystemExit, match="pip install unsloth"):
         train_sft.load_unsloth("unsloth/gemma-4-E2B-it", args())
+
+
+def test_compute_dtype_override_reaches_the_loader(fake_unsloth, monkeypatch):
+    monkeypatch.setattr(model_io, "is_multimodal", lambda name: True)
+    train_sft.load_unsloth("unsloth/gemma-4-E2B-it", args(compute_dtype="float16"))
+
+    _, load = fake_unsloth.FastModel.calls[0]
+    assert load["dtype"] is torch.float16
+
+
+def test_backend_is_read_before_argparse_runs():
+    assert train_sft.backend_from_argv(["x.py"]) == "unsloth"
+    assert train_sft.backend_from_argv(["x.py", "--backend", "plain"]) == "plain"
+    assert train_sft.backend_from_argv(["x.py", "--backend=plain"]) == "plain"
+
+
+class _Config:
+    def __init__(self, torch_dtype=None):
+        self.torch_dtype = torch_dtype
+
+
+class _Model:
+    def __init__(self, dtype, torch_dtype=None):
+        self.dtype = dtype
+        self.config = _Config(torch_dtype)
+
+
+def test_describe_dtype_reports_the_compute_dtype_not_the_storage_dtype():
+    # 4-bit weights are stored as uint8; that is not the dtype the arithmetic happens in.
+    quantized = _Model(torch.uint8, torch_dtype=torch.bfloat16)
+    assert train_sft.describe_dtype(quantized, torch.float16) == "bfloat16"
+    plain = _Model(torch.float32, torch_dtype=torch.bfloat16)
+    assert train_sft.describe_dtype(plain, torch.float16) == "float32"

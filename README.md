@@ -45,7 +45,7 @@ refactored without silently invalidating the corpus — `verify_row` catches dri
 
 ## The failures this repository is built around
 
-Six of these produce a model that trains, reports a healthy loss, and is wrong. The other two
+Six of these produce a model that trains, reports a healthy loss, and is wrong. The last three
 cost the run before it starts, or silently remove the fixes that make it correct.
 
 1. **The prompt/target boundary.** Tokenising `prompt + target` as one string and assuming the
@@ -83,6 +83,23 @@ cost the run before it starts, or silently remove the fixes that make it correct
    `transformers<=5.17` and `trl<=1.15`. Upgrading either afterwards silently removes the
    patches above, so the notebook installs once and leaves the pins alone. The plain backend
    exists for the case where those pins are the problem.
+
+9. **Gemma 4 ships a processor, not a tokenizer.** `FastModel.from_pretrained` returns a
+   `Gemma4Processor`, and calling a processor with a bare string routes through
+   `prepare_inputs_layout`, which treats the string as an image source and dies with
+   `binascii.Error: Incorrect padding` / "Incorrect image source. Must be a valid URL ...".
+   The traceback lands in `build_text_dataset`'s length check, nowhere near the cause.
+   `reasoning_format.text_tokenizer` unwraps `processor.tokenizer` at every entry point, and a
+   test passes a processor whose `__call__` raises exactly that error.
+10. **Unsloth substitutes float32 for Gemma 4 on Turing.** The log line
+   `Using float16 precision for gemma4 won't work! Using float32.` is expected on a T4: fp16
+   overflows this checkpoint, and Turing has no bf16. The cost is roughly triple the
+   activation memory, so the T4 runs at `--batch-size 1 --grad-accum 16`. The script prints
+   `compute dtype:` after loading, and `--compute-dtype` overrides Unsloth's choice.
+11. **Import order.** Unsloth patches transformers and TRL at import time, so importing TRL
+   first produces `WARNING: Unsloth should be imported before [trl, transformers, peft]` and a
+   slower, sometimes OOM-prone run. `train_sft.py` reads `--backend` off `sys.argv` before
+   argparse exists and imports Unsloth ahead of torch/transformers/trl.
 
 ## Results
 
