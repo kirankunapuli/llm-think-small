@@ -72,6 +72,7 @@ if backend_from_argv(sys.argv) == "unsloth":
 import torch
 from datasets import Dataset
 from transformers import (
+    AutoProcessor,
     AutoTokenizer,
     DataCollatorForSeq2Seq,
     TrainerCallback,
@@ -303,6 +304,23 @@ def describe_dtype(model, fallback: torch.dtype) -> str:
     return str(fallback).replace("torch.", "")
 
 
+def load_check_tokenizer(model_name: str):
+    """The text tokenizer a real run would use, without downloading any weights.
+
+    `AutoProcessor` stands in for what `FastModel.from_pretrained` returns on a multimodal
+    checkpoint, so a text-format bug fails in seconds instead of after a 5 GB download.
+    """
+    if not model_io.is_multimodal(model_name):
+        return fmt.text_tokenizer(AutoTokenizer.from_pretrained(model_name))
+    try:
+        return fmt.text_tokenizer(AutoProcessor.from_pretrained(model_name))
+    except (ImportError, OSError, ValueError) as exc:
+        # The processor needs an image backend (Pillow/torchvision); this check only needs
+        # the text tokenizer, whose chat template the processor inherits.
+        print(f"note: AutoProcessor unavailable ({exc.__class__.__name__}); using the tokenizer")
+        return fmt.text_tokenizer(AutoTokenizer.from_pretrained(model_name))
+
+
 def build_config(args, total_steps: int) -> SFTConfig:
     desired = {
         "output_dir": args.out,
@@ -374,6 +392,11 @@ def main() -> None:
         help="trade compute for VRAM; on by default on CUDA, off elsewhere",
     )
     parser.add_argument("--no-verify", action="store_true", help="skip re-solving the specs")
+    parser.add_argument(
+        "--check-format",
+        action="store_true",
+        help="encode the training rows with the tokenizer and exit, without loading weights",
+    )
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -392,6 +415,15 @@ def main() -> None:
     if not args.no_verify:
         check_rows(rows, "train")
     valid = read_jsonl(args.valid) if args.valid else []
+
+    if args.check_format:
+        tokenizer = load_check_tokenizer(args.model)
+        delims = fmt.template_delimiters(tokenizer)
+        print(f"markers: header ends {delims.generation_prefix[-24:]!r}, "
+              f"terminator {delims.terminator!r}")
+        encoded, skipped = fmt.build_text_dataset(tokenizer, rows, max_len=args.max_len)
+        print(f"format ok: {len(encoded)} rows fit {args.max_len} tokens, {len(skipped)} skipped")
+        return
 
     dtype = pick_dtype()
     if args.backend == "unsloth":

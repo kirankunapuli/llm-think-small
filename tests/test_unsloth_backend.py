@@ -127,3 +127,66 @@ def test_describe_dtype_reports_the_compute_dtype_not_the_storage_dtype():
     assert train_sft.describe_dtype(quantized, torch.float16) == "bfloat16"
     plain = _Model(torch.float32, torch_dtype=torch.bfloat16)
     assert train_sft.describe_dtype(plain, torch.float16) == "float32"
+
+
+class _StandInTokenizer:
+    vocab_size = 10
+
+
+def test_check_format_unwraps_the_processor_without_loading_weights(monkeypatch):
+    inner = _StandInTokenizer()
+    called = []
+
+    class Processor:
+        @staticmethod
+        def from_pretrained(name):
+            called.append(name)
+            return types.SimpleNamespace(tokenizer=inner)
+
+    def never(name):
+        raise AssertionError("a multimodal checkpoint has to go through AutoProcessor")
+
+    monkeypatch.setattr(model_io, "is_multimodal", lambda name: True)
+    monkeypatch.setattr(train_sft, "AutoProcessor", Processor)
+    monkeypatch.setattr(train_sft, "AutoTokenizer", never)
+
+    assert train_sft.load_check_tokenizer("unsloth/gemma-4-E2B-it") is inner
+    assert called == ["unsloth/gemma-4-E2B-it"]
+
+
+def test_check_format_uses_the_tokenizer_for_a_text_checkpoint(monkeypatch):
+    inner = _StandInTokenizer()
+
+    class Tokenizer:
+        @staticmethod
+        def from_pretrained(name):
+            return inner
+
+    def never(name):
+        raise AssertionError("a text checkpoint has no processor to load")
+
+    monkeypatch.setattr(model_io, "is_multimodal", lambda name: False)
+    monkeypatch.setattr(train_sft, "AutoTokenizer", Tokenizer)
+    monkeypatch.setattr(train_sft, "AutoProcessor", never)
+
+    assert train_sft.load_check_tokenizer("Qwen/Qwen3-0.6B") is inner
+
+
+def test_check_format_falls_back_to_the_tokenizer_when_the_processor_cannot_load(monkeypatch):
+    inner = _StandInTokenizer()
+
+    class Processor:
+        @staticmethod
+        def from_pretrained(name):
+            raise ValueError("Could not load any image processor class")
+
+    class Tokenizer:
+        @staticmethod
+        def from_pretrained(name):
+            return inner
+
+    monkeypatch.setattr(model_io, "is_multimodal", lambda name: True)
+    monkeypatch.setattr(train_sft, "AutoProcessor", Processor)
+    monkeypatch.setattr(train_sft, "AutoTokenizer", Tokenizer)
+
+    assert train_sft.load_check_tokenizer("unsloth/gemma-4-E2B-it") is inner

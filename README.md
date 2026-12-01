@@ -227,6 +227,8 @@ uv pip install --python .venv/bin/python -r requirements.txt pytest
 
 python build/reason_data.py --out data --n 6000 --valid 240 --test 600
 python build/train_sft.py --backend plain --model google/gemma-3-270m-it \
+    --check-format --limit 24
+python build/train_sft.py --backend plain --model google/gemma-3-270m-it \
     --max-steps 6 --limit 24 --max-len 768 --save-steps 3 --out out/smoke
 python build/evaluate.py --model google/gemma-3-270m-it --data data/test.jsonl --limit 6 \
     --max-new-tokens 256 --out results/base.json
@@ -236,6 +238,10 @@ python build/evaluate.py --compare results/base.json results/tuned.json \
     --out results/comparison.json
 python build/publish.py --adapter out/smoke --merged-out out/merged --dry-run
 ```
+
+`--check-format` encodes the training rows with the checkpoint's own tokenizer and prints the
+turn markers it recovered, then exits without downloading weights. Run it before any GPU
+session: a chat-template mismatch costs the whole run otherwise.
 
 Tests, no GPU and no model download:
 
