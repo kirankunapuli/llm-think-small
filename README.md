@@ -118,7 +118,8 @@ Paired delta, per-domain breakdown, and the exact McNemar p-value land in
 `results/comparison.json` and are printed by `build/evaluate.py --compare`.
 
 "Strict" means the output parsed as a closed reasoning block followed by an answer block *and*
-the value matched. Answer-only accuracy is reported separately, because a model that reasons
+the value matched. Prompts are tokenized without an added BOS when the chat template already
+opens with one, so generation sees the same prompt shape the adapter was trained on. Answer-only accuracy is reported separately, because a model that reasons
 correctly and never closes the block scores zero on strict and that is a format failure, not a
 capability failure.
 

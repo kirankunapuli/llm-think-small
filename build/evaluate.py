@@ -84,12 +84,32 @@ def load_model(model_name: str, adapter: str, quantize: bool):
     return model
 
 
+def needs_special_tokens(tokenizer, prompts: list[str]) -> bool:
+    """Whether the tokenizer still has to add a BOS.
+
+    A chat template that opens with the BOS token produces text that already carries one.
+    Adding a second would evaluate on a prompt shape the model never trained on: Unsloth
+    strips the duplicate while training, so the tuned model only ever saw one.
+    """
+    bos = getattr(tokenizer, "bos_token", None)
+    if not bos:
+        return True
+    return not all(prompt.startswith(bos) for prompt in prompts)
+
+
 def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_size: int) -> list[str]:
     device = next(model.parameters()).device
+    special = needs_special_tokens(tokenizer, prompts)
     outputs = []
     for start in range(0, len(prompts), batch_size):
         chunk = prompts[start : start + batch_size]
-        enc = tokenizer(chunk, return_tensors="pt", padding=True, truncation=False).to(device)
+        enc = tokenizer(
+            chunk,
+            return_tensors="pt",
+            padding=True,
+            truncation=False,
+            add_special_tokens=special,
+        ).to(device)
         with torch.inference_mode():
             ids = model.generate(
                 **enc,
