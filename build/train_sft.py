@@ -292,9 +292,14 @@ def describe_dtype(model, fallback: torch.dtype) -> str:
     """The dtype the forward pass runs in.
 
     A 4-bit model stores its weights as uint8, so the parameter dtype answers a different
-    question than the one being asked. The model dtype, then the declared config dtype,
-    then the dtype this script asked for.
+    question than the one being asked. A quantized linear layer records the dtype it casts
+    its inputs to, which is the answer, and Unsloth rewrites that value while it loads. The
+    model dtype, then the declared config dtype, then the dtype this script asked for.
     """
+    for module in getattr(model, "modules", lambda: ())():
+        compute = getattr(module, "compute_dtype", None)
+        if isinstance(compute, torch.dtype) and compute.is_floating_point:
+            return str(compute).replace("torch.", "")
     dtype = getattr(model, "dtype", None)
     if isinstance(dtype, torch.dtype) and dtype.is_floating_point:
         return str(dtype).replace("torch.", "")
@@ -434,8 +439,6 @@ def main() -> None:
     # FastModel returns the multimodal processor for Gemma 4, and a processor called with a
     # plain string reads it as an image and dies in base64. Everything below is text.
     tokenizer = fmt.text_tokenizer(tokenizer)
-    reported_dtype = describe_dtype(model, dtype)
-    print(f"compute dtype: {reported_dtype}")
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
@@ -464,7 +467,9 @@ def main() -> None:
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
-    print(f"trainable {trainable / 1e6:.1f}M of {total / 1e6:.1f}M params ({trainable / total:.2%})")
+    # Unsloth's banner quotes the checkpoint total; this counts only what it kept for a
+    # text-only run, so the two numbers differ and ours is the smaller one.
+    print(f"trainable {trainable:,} params in the adapter")
 
     steps_per_epoch = max(
         1, len(encoded) // (args.batch_size * args.grad_accum)
@@ -493,6 +498,11 @@ def main() -> None:
         # moment the template changes, and passing both while the tokenizer already carries
         # its own parts raises.
         trainer = train_on_responses_only(trainer)
+
+    # Read off the trainer's model: Unsloth substitutes float32 for Gemma 4 on Turing while
+    # it patches, which is after the weights arrive and before the trainer exists.
+    reported_dtype = describe_dtype(trainer.model, dtype)
+    print(f"compute dtype: {reported_dtype}")
 
     resume = args.resume and any(Path(args.out).glob("checkpoint-*"))
     if args.resume and not resume:

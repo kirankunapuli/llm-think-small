@@ -95,7 +95,9 @@ cost the run before it starts, or silently remove the fixes that make it correct
    `Using float16 precision for gemma4 won't work! Using float32.` is expected on a T4: fp16
    overflows this checkpoint, and Turing has no bf16. The cost is roughly triple the
    activation memory, so the T4 runs at `--batch-size 1 --grad-accum 16`. The script prints
-   `compute dtype:` after loading, and `--compute-dtype` overrides Unsloth's choice.
+   `compute dtype:` once the trainer exists — Unsloth settles the dtype after the weights
+   arrive, so reading it earlier reports the checkpoint's float16 rather than the float32 the
+   arithmetic runs in. `--compute-dtype` overrides Unsloth's choice.
 11. **Import order.** Unsloth patches transformers and TRL at import time, so importing TRL
    first produces `WARNING: Unsloth should be imported before [trl, transformers, peft]` and a
    slower, sometimes OOM-prone run. `train_sft.py` reads `--backend` off `sys.argv` before

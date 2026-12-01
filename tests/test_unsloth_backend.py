@@ -129,6 +129,19 @@ def test_describe_dtype_reports_the_compute_dtype_not_the_storage_dtype():
     assert train_sft.describe_dtype(plain, torch.float16) == "float32"
 
 
+def test_describe_dtype_reads_the_layer_a_quantized_forward_actually_uses():
+    # Unsloth upcasts Gemma 4 to float32 on Turing even though the checkpoint says float16,
+    # and records that on the quantized layers it rewrites.
+    class Layer(torch.nn.Module):
+        compute_dtype = torch.float32
+
+    model = torch.nn.Module()
+    model.dtype = torch.float16
+    model.config = _Config(torch.float16)
+    model.add_module("q_proj", Layer())
+    assert train_sft.describe_dtype(model, torch.float16) == "float32"
+
+
 class _StandInTokenizer:
     vocab_size = 10
 
