@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+
+# Generated, and reproducible with one command:
+#   python build/reason_data.py --out data --n 6000 --valid 240 --test 600
+data/*.jsonl
+
+# Training artifacts.
+out/
+results/
+llama.cpp/
+*.gguf

@@ -1,0 +1,23 @@
+# The plain backend and the scorer. Floors only, because Colab preinstalls a CUDA torch and
+# pinning it here is one of the ways a free session dies before it trains anything; the
+# scripts adapt to whatever TRL/transformers they find by filtering config kwargs against
+# the installed signatures.
+torch>=2.4,<2.15
+transformers>=4.52,<5.18
+datasets>=3.4.1,<5
+peft>=0.18
+trl>=0.18,<1.16
+accelerate>=0.34
+huggingface_hub>=0.34
+bitsandbytes>=0.45.5; sys_platform == "linux"
+sentencepiece>=0.2
+
+# The training path used for the published run is Unsloth, installed separately in the
+# notebook (`pip install unsloth`). It pins the four packages above to the versions its
+# patches are tested against, so install it AFTER this file and do not upgrade them
+# afterwards. Same reason it is not listed here: installing it locally would downgrade a
+# perfectly good dev environment for a GPU-only path.
+# unsloth>=2026.11
+
+# Local test suite only.
+# pytest>=8.0
