@@ -28,7 +28,9 @@ counted instead of averaged away.
 - `build/publish.py` — merge the adapter, fill the model card from the result files, push.
 - `build/to_gguf.sh` — convert the merged checkpoint to GGUF and quantise to Q4_K_M. Needs `cmake`;
   run it after `publish.py`, on the merged directory, in a session that can spare a few GB.
-- `notebooks/colab_train.ipynb` — the free-T4 path end to end: data, train, evaluate, publish.
+- `notebooks/colab_train.ipynb`, `notebooks/kaggle_train.ipynb` — the free-GPU path end to end:
+  data, train, evaluate, publish. Same cells; the Kaggle copy reads its secrets elsewhere and
+  pins training to one of the two T4s.
 
 ## Why generate the traces
 
@@ -129,6 +131,27 @@ Then *Run all*. The interesting cells:
 
 A free T4 that disconnects mid-run is expected; cell 13 resumes from `out/tuned/checkpoint-*`.
 Loss around 13–15 is normal for these checkpoints, not a bug.
+
+If Colab refuses to connect at all — `Unable to connect to the runtime` — that is the host
+failing to allocate a VM, not this notebook. *Runtime → Disconnect and delete runtime*, then
+reconnect; disable ad and tracker blockers; try another network, or another Google account.
+Nothing in the repo is implicated, and nothing is lost if it happens before cell 12.
+
+### Kaggle (T4 x2, longer session)
+
+`notebooks/kaggle_train.ipynb` is the same pipeline with three host-specific changes: secrets
+come from *Add-ons → Secrets* (`GH_TOKEN`, `HF_TOKEN`), training is pinned to **one** of the two
+T4s because `Trainer` would otherwise wrap Unsloth's patched attention in `DataParallel`, and
+the wall-clock budget is 600 minutes because a Kaggle session outlasts a free Colab one.
+
+1. *File → Import notebook* and upload `notebooks/kaggle_train.ipynb`.
+2. *Settings → Accelerator → GPU T4 x2*, and *Settings → Internet → on* (pip and the clone need it).
+3. *Add-ons → Secrets*: `GH_TOKEN` (Contents: Read on this repo) and `HF_TOKEN` (write).
+4. *Run all*.
+
+Two things behave differently from Colab. `/kaggle/working` is not permanent — publish, or
+*Save Version* to commit the outputs, before closing the tab. And the session is long enough to
+score all 600 test items instead of 200, which halves the interval; set `N = 600` in cell 15.
 
 ### RTX 3090 (24 GB)
 
