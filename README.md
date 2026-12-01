@@ -103,14 +103,83 @@ capability failure.
 
 ## Run it
 
-Free Colab, T4, one session:
+The repository is private, so both routes need a token. A fine-grained GitHub token with
+`Contents: Read` on `llm-think-small` is enough; nothing here needs write access to it.
 
-```
-notebooks/colab_train.ipynb
+### Free Colab, T4, one session
+
+Open `notebooks/colab_train.ipynb` in Colab, set *Runtime → Change runtime type → T4 GPU*, and
+add two Colab secrets (key icon in the sidebar, notebook access toggled on):
+
+- `GH_TOKEN` — the read-only token above, for the clone.
+- `HF_TOKEN` — Hugging Face write token, for the publish step.
+
+Then *Run all*. The interesting cells:
+
+| cell | what it does |
+| --- | --- |
+| 1–4 | prints the GPU, installs Unsloth once, prints the resulting versions |
+| 6 | clones this repo; the token is stripped from the remote URL afterwards |
+| 8 | Hugging Face login |
+| 10 | generates 6,000 / 240 / 600 traces, re-solves every one, checks the token budget |
+| 12 | trains: `--max-len 768 --batch-size 2 --grad-accum 8 --time-budget-min 100` |
+| 15–17 | scores base and tuned on the same 200 held-out items, then the paired comparison |
+| 20 | merges, pushes model + adapter + dataset |
+| 22 | optionally builds the GGUF |
+
+A free T4 that disconnects mid-run is expected; cell 13 resumes from `out/tuned/checkpoint-*`.
+Loss around 13–15 is normal for these checkpoints, not a bug.
+
+### RTX 3090 (24 GB)
+
+The 3090 fits `gemma-4-E4B-it` (Unsloth puts E4B LoRA at ~17 GB), so this is the better model.
+It also finishes the same run in minutes rather than one session.
+
+```bash
+git clone https://github.com/kirankunapuli/llm-think-small.git
+cd llm-think-small
+python -m venv .venv && . .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cu126   # match your driver
+pip install unsloth
+hf auth login
+
+python build/reason_data.py --out data --n 6000 --valid 240 --test 600
+
+python build/evaluate.py --model unsloth/gemma-4-E4B-it --data data/test.jsonl \
+    --limit 200 --max-new-tokens 384 --out results/base.json
+
+python build/train_sft.py --backend unsloth --model unsloth/gemma-4-E4B-it \
+    --train data/train.jsonl --valid data/valid.jsonl --out out/tuned \
+    --max-len 1024 --batch-size 2 --grad-accum 8 --lr 2e-4 --save-steps 100 --epochs 1
 ```
 
-Locally, on CPU or Apple silicon, with a 270M checkpoint for a smoke test that exercises the
-whole pipeline in a few minutes:
+On 24 GB, `--max-len 1024 --batch-size 2` is the safe start; 768 tokens at batch 4 also fits
+and is faster. If it OOMs, drop `--max-len` to 768 before dropping the batch size — the train
+split is p95 522 tokens, so 768 loses nothing. For a quick first pass, the same commands with
+`--model unsloth/gemma-4-E2B-it` run in well under 15 minutes.
+
+Then score and publish:
+
+```bash
+python build/evaluate.py --model unsloth/gemma-4-E4B-it --adapter out/tuned \
+    --data data/test.jsonl --limit 200 --max-new-tokens 384 --out results/tuned.json
+
+python build/evaluate.py --compare results/base.json results/tuned.json \
+    --out results/comparison.json
+
+python build/publish.py --adapter out/tuned --merged-out out/merged \
+    --comparison results/comparison.json \
+    --train-summary out/tuned/train_summary.json --merge-backend unsloth
+
+bash build/to_gguf.sh out/merged out/gguf   # needs cmake and a llama.cpp build
+```
+
+Do not `pip install -U transformers trl` afterwards: Unsloth's Gemma 4 fixes live in the
+versions it pins, and upgrading silently removes them.
+
+### Local smoke test, no GPU
+
+A 270M checkpoint exercises the whole pipeline on CPU in a few minutes:
 
 ```bash
 uv venv --python 3.11 .venv
