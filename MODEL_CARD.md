@@ -126,7 +126,7 @@ add its own special tokens.
 | wall clock | {{WALL_MINUTES}} min on a free Colab T4 |
 | peak VRAM | {{PEAK_VRAM}} GB |
 | LoRA | r={{LORA_R}}, alpha=2r, dropout 0.05, all linear projections |
-| sequence budget | {{MAX_LEN}} tokens (train split p95 is 522, max 558) |
+| sequence budget | {{MAX_LEN}} tokens (train split p95 is 483, max 561) |
 | trainable | {{TRAINABLE_M}}M parameters |
 | backend | Unsloth `FastModel`, prompt masked by `train_on_responses_only` |
 

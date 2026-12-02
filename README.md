@@ -207,7 +207,7 @@ python build/train_sft.py --backend unsloth --model unsloth/gemma-4-E4B-it \
 
 On 24 GB, `--max-len 1024 --batch-size 2` is the safe start; 768 tokens at batch 4 also fits
 and is faster. If it OOMs, drop `--max-len` to 768 before dropping the batch size — the train
-split is p95 522 tokens, so 768 loses nothing. For a quick first pass, the same commands with
+split is p95 483 tokens, so 768 loses nothing. For a quick first pass, the same commands with
 `--model unsloth/gemma-4-E2B-it` run in well under 15 minutes.
 
 Then score and publish:
@@ -318,7 +318,7 @@ test exercises on CPU. Scoring stays on plain `transformers` on purpose: measuri
 through a different implementation than the one that produced the adapter is the cheapest way
 to catch a malformed adapter.
 
-**768 tokens.** The rendered train split is p50 428, p95 522, max 558 with the real Gemma 4
+**768 tokens.** The rendered train split is p50 370, p95 483, max 561 with the real Gemma 4
 tokenizer. 768 leaves headroom for the longest recorded row without paying for a budget that
 is mostly padding.
 
