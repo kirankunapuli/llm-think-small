@@ -28,6 +28,23 @@ Both models used greedy decoding, thinking off, and a 384-token cap. The test wa
 | Valid trace | 0/200 | 199/200 |
 | Hit the generation cap | 195/200 | 1/200 |
 
+## What these four domains are
+
+The arithmetic is not a workbook exercise. Each domain is a shape a bank, a lender or a
+marketplace produces all day, and the failure that matters is a wrong number in a
+customer-facing figure.
+
+| Domain | In a bank or a lender | In a marketplace |
+| --- | --- | --- |
+| Tiered pricing | a corporate quote: volume tiers, a negotiated discount, then tax | an order total with seller tiers and a coupon |
+| Unit conversion | a charge quoted in one currency and billed in another, with a markup | a weight or dimension conversion feeding a shipping fee |
+| Business days | a dispute SLA, a settlement date, the end of a grace period | a return window |
+| Weighted allocation | a fee split across products, or a settlement whose remainder cents have to land somewhere | a refund split across payment methods |
+
+That mapping is why the model is scored on exact values rather than on plausibility. A trace
+that reads well and lands two days early on a due date is not a rounding quibble; it is a
+missed deadline.
+
 ## Built-in thinking and token use
 
 Same 40 questions, two batches of 20, with **768 total generated tokens per response** available in every setting. Token counts include the thinking channel. Scores use the visible response.
@@ -47,6 +64,31 @@ Same 40 questions, two batches of 20, with **768 total generated tokens per resp
 - **Business-day counting failed.** The model called a Friday a Sunday and counted the weekend, returning **June 29 instead of July 1**. The tags passed, but the date was wrong.
 
 The [worked examples](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab#failures) show the exact outputs beside the solver references. The score checks format and final values. The intermediate steps can be inspected separately.
+
+## Where this sits in December 2026
+
+Fine-tuning a small model to write out its reasoning is no longer the hard part. LoRA
+([2106.09685](https://arxiv.org/abs/2106.09685)) and QLoRA
+([2305.14314](https://arxiv.org/abs/2305.14314)) made the compute routine; the R1 lineage
+([2501.12948](https://arxiv.org/abs/2501.12948)) and Tulu 3
+([2411.15124](https://arxiv.org/abs/2411.15124)) published the recipes; s1
+([2501.19393](https://arxiv.org/abs/2501.19393)) showed a thousand examples and a budget can
+move a reasoning score. The loop below is a weekend exercise.
+
+What is still scarce is the part that decides whether a number can be trusted.
+
+- **Labels that can be checked.** A distilled trace is accepted on a final-answer match, and
+  process supervision ([2305.20050](https://arxiv.org/abs/2305.20050)) exists precisely
+  because the steps can be wrong while the answer is right. Here the label is emitted by the
+  solver, and `verify_row()` re-derives it before a row is used.
+- **A budget stated with the score.** A thinking mode makes "correct" meaningless without "in
+  how many tokens". The 222-versus-458 table above is that measurement, and it is a result,
+  not a footnote.
+- **The honest negative.** SFT taught the shape, not the computation: the same 27/40 at half
+  the tokens says so, and `business_days` at 24/50 says where the shape runs out.
+
+That ordering — verifier first, budget second, score third — is the part worth copying, and
+it is what the next two projects depend on.
 
 ## Reproduce and run
 
