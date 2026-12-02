@@ -94,7 +94,7 @@
   for (const [index, row] of ROWS.entries()) {
     select.add(new Option(row.label, String(index)));
   }
-  select.value = "1";
+  select.value = "0";
 
   function decimalValue(text) {
     const match = /^\$?\s*([+-]?)(?:([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]+))?|\.([0-9]+))(?:\s+USD)?$/i.exec(text.trim());

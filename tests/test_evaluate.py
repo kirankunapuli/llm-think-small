@@ -33,6 +33,23 @@ def test_limited_eval_samples_every_domain_in_a_domain_ordered_file():
     assert all(sum(row["domain"] == domain for row in sample) == 50 for domain in "abcd")
 
 
+@pytest.mark.parametrize(
+    ("prediction", "gold", "format_ok", "strict_correct"),
+    [
+        ("120.00\n", "120", True, True),
+        ("119.99", "120", True, False),
+        ("$120", "120", False, False),
+        ("Final answer: 120", "120", False, False),
+        ("2026-02-17", "2026-02-17", True, True),
+    ],
+)
+def test_direct_answer_scores_single_values(prediction, gold, format_ok, strict_correct):
+    row = {"domain": "example", "question": "question", "answer": gold}
+    scored = evaluate.score_row(row, prediction, prompt_style="direct")
+    assert scored["format_ok"] is format_ok
+    assert scored["strict_correct"] is strict_correct
+
+
 @pytest.mark.parametrize("change", [{"question": "different"}, {"gold": "2"}, {"domain": "other"}])
 def test_compare_rejects_inconsistent_pairs(tmp_path, change):
     row = {"question": "q", "gold": "1", "domain": "pricing"}

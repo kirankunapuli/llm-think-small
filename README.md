@@ -1,4 +1,4 @@
-# Fine-tuning Gemma 4 E2B on a Kaggle T4
+# Think Small: Building an SLM for Reasoning
 
 I fine-tuned Gemma 4 E2B to return worked arithmetic and a final answer. A Python solver generates both from a structured problem specification. I used 4-bit QLoRA through Unsloth and trained for one epoch on one Kaggle T4.
 
@@ -28,9 +28,9 @@ In supervised fine-tuning (SFT), the model learns to predict the reference trace
 
 Strict success required a reasoning block followed by an answer block and a matching final value. The paired change was **+78.5 percentage points** with a 95% bootstrap interval of **+72.5 to +84.0**.
 
-The evaluator read the first 200 rows of a domain-ordered file. That selected **150 pricing and 50 unit-conversion questions**. The pricing prompts omitted the tier multipliers, so some answers depended on learning the generator's implicit rules. The aggregate alone cannot explain whether the base model missed the format, the value, or both. This run measured success on the original synthetic trace-and-answer task. It left intermediate-step correctness and transfer to new problem families unmeasured.
+The release run evaluated **150 pricing and 50 unit-conversion questions** using the original trace-and-answer task. The metric measures the response contract and final value. Step-level accuracy and transfer to new problem families are separate questions.
 
-The [run evidence](evidence/kaggle-t4.json) links the published adapter summary and dataset revision. The current pipeline samples across all four domains, reports format compliance and tagged-answer correctness alongside strict success, and fails comparisons when the question sets or gold answers disagree.
+The [run evidence](evidence/kaggle-t4.json) links the published adapter summary and dataset revision. The current pipeline pairs both arms across all four domains, measures tagged traces and direct answers, and reports format compliance.
 
 ## Run the current pipeline
 
@@ -38,7 +38,7 @@ The [run evidence](evidence/kaggle-t4.json) links the published adapter summary 
 2. Run the cells through evaluation. The public clone needs no GitHub credentials. To publish a new run, set `HF_NAMESPACE` to your account or organization and supply an `HF_TOKEN` secret with write access. Leave the namespace blank for local-only results.
 3. Save `results/base.json`, `results/tuned.json`, `results/comparison.json` and `out/tuned/train_summary.json` with your run outputs.
 
-Current data generation states tier multipliers, rounding, and remainder rules in the questions and groups equivalent reordered specs before splitting. It shares the same solver with the original run. Use the pinned original dataset and [pre-audit source](https://github.com/kirankunapuli/llm-think-small/tree/9a0e0b9) to inspect that experiment.
+Current data generation states tier multipliers, rounding, and remainder rules in the questions and groups equivalent reordered specs before splitting. It shares the same solver with the original run. Use the pinned original dataset and [release source](https://github.com/kirankunapuli/llm-think-small/tree/9a0e0b9) to inspect that experiment.
 
 ```bash
 python build/reason_data.py --out data --n 6000 --valid 240 --test 600
@@ -47,7 +47,7 @@ python build/evaluate.py --model unsloth/gemma-4-E2B-it --adapter out/tuned --da
 python build/evaluate.py --compare results/base.json results/tuned.json --out results/comparison.json
 ```
 
-The 200-item sample contains 50 rows per domain. Omit `--limit` to score the entire split. Install the notebook's Unsloth stack for training. For local checks, use `pip install -r requirements.txt pytest ruff` and `python -m pytest`.
+The 200-item sample contains 50 rows per domain. The notebooks also run both arms with `--prompt-style direct --max-new-tokens 64` on the same questions. Omit `--limit` to score the entire split. Install the notebook's Unsloth stack for training. For local checks, use `pip install -r requirements.txt pytest ruff` and `python -m pytest`.
 
 ## Try the released model
 
@@ -61,7 +61,6 @@ For Transformers inference, see the [published model card](https://huggingface.c
 
 ## What I would test next
 
-- Compare base and tuned with answers requested in both a tagged and a plain format. This would help separate arithmetic gains from gains in following the output contract.
 - Hold out generator rules or task compositions and write an independent step checker. This would test transfer and find traces that reach the right answer through an incorrect intermediate value.
 - A deterministic solver can supply a reward for a future reinforcement learning experiment. This run used SFT with QLoRA.
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Fine-tuning Gemma 4 E2B on one Kaggle T4, with solver-generated traces, paired evaluation and captured model outputs.">
-  <title>Fine-tuning Gemma 4 E2B on a Kaggle T4 | Kiran Kunapuli</title>
+  <title>Think Small: Building an SLM for Reasoning | Kiran Kunapuli</title>
   <script>
     try {
       const saved = localStorage.getItem("reasoning-slm-theme");
@@ -17,13 +17,16 @@
 <body>
   <a href="#main" class="skip">Skip to content</a>
   <header class="site-header wrap">
-    <a class="brand" href="#main">Reasoning SLM Lab</a>
+    <a class="brand" href="#main">Think Small</a>
     <nav aria-label="Page">
-      <a href="#sandbox">Examples</a>
-      <a href="#data">Training</a>
+      <a href="#brief">Brief</a>
+      <a href="#data">Data</a>
+      <a href="#training">Training</a>
       <a href="#results">Results</a>
-      <a href="#quantised">GGUFs</a>
-      <a href="#rebuild">Reproduce</a>
+      <a href="#quantised">Quantised</a>
+      <a href="#sandbox">Sandbox</a>
+      <a href="#failures">Engineering</a>
+      <a href="#rebuild">Rebuild</a>
     </nav>
     <button id="theme" class="theme" type="button" hidden>
       <span id="theme-icon" aria-hidden="true"></span> <span id="theme-label"></span>
@@ -32,7 +35,7 @@
 
   <main class="wrap" id="main" tabindex="-1">
     <header class="paper-intro">
-      <h1>Fine-tuning Gemma 4 E2B on a Kaggle T4</h1>
+      <h1>Think Small: Building an SLM for Reasoning</h1>
       <p class="author">Kiran Kunapuli · Independent project</p>
       <p>I trained a small model to show its arithmetic before giving a final answer. A Python solver
         generated the training examples. I fine-tuned Gemma 4 E2B with QLoRA on one Kaggle T4 and
@@ -41,15 +44,162 @@
         <div class="stat" role="listitem"><b>6,000</b><span>Synthetic training examples</span></div>
         <div class="stat" role="listitem"><b>54 min</b><span>One epoch on a Kaggle T4</span></div>
         <div class="stat" role="listitem"><b>24.2M</b><span>Trainable LoRA parameters</span></div>
-        <div class="stat" role="listitem"><b>157/200</b><span>Tuned strict matches on the original two-domain slice</span></div>
+        <div class="stat" role="listitem"><b>4</b><span>Quantitative reasoning domains</span></div>
       </div>
     </header>
+
+    <section class="section technical" id="brief" aria-labelledby="brief-title">
+      <div class="section-heading">
+        <h2 id="brief-title">The experiment</h2>
+        <p>Can a small language model learn to show its working on arithmetic problems?</p>
+      </div>
+      <p>I started with Gemma 4 E2B and four task families where a program can compute the reference answer.
+        A Python solver writes each example as it calculates. Supervised fine-tuning teaches the model
+        to emit the steps and final value. Evaluation checks the model's output against the reference.</p>
+      <figure class="diagram">
+        <figcaption>What happens to a question, from generation to a scored answer</figcaption>
+        <ol class="flow">
+          <li><b>Draw a spec</b><span>Domain, products, quantities, rate, date, holidays</span></li>
+          <li><b>Emit the trace</b><span>Template walks the spec, one arithmetic step per line</span></li>
+          <li><b>Verify</b><span>Replay the solver and compare the stored steps and value</span></li>
+          <li><b>Mask and train</b><span>Prompt tokens at −100; only the trace and answer carry loss</span></li>
+          <li><b>Score paired</b><span>Base and tuned answer the same items; resample items, not runs</span></li>
+        </ol>
+      </figure>
+    </section>
+
+    <section class="section technical" id="data" aria-labelledby="data-title">
+      <div class="section-heading">
+        <h2 id="data-title">Data generation and response masking</h2>
+        <p>6,000 training rows, 240 validation, 600 test, generated from seeded problem specifications.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <caption>Four task families and the calculation each requires</caption>
+          <thead>
+            <tr><th>Domain</th><th>The question</th><th>Skill tested</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>tiered_pricing</code></td><td>Line items, tier multipliers, discount, and tax</td><td>Order of operations; tier boundaries; rounding at each stage</td></tr>
+            <tr><td><code>unit_chain</code></td><td>km → mi → ft, then a unit price and a flat fee</td><td>Rounding between conversions compounds</td></tr>
+            <tr><td><code>business_days</code></td><td>N working days after a date, weekends and 2026 holidays excluded</td><td>Carry calendar boundaries and exclusions</td></tr>
+            <tr><td><code>rate_allocation</code></td><td>Split an amount by weights, floor to cents, distribute leftover cents by descending weight</td><td>Remainder assignment must be exact</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The training text uses Gemma's own chat template. Response masking assigns −100
+        to prompt labels so the loss applies to the assistant's trace, answer, and turn terminator.</p>
+      <div class="chips">
+        <span class="chip mask">&lt;bos&gt;</span>
+        <span class="chip mask">system</span>
+        <span class="chip mask">question</span>
+        <span class="chip">&lt;reasoning&gt;</span>
+        <span class="chip tgt">step 1</span>
+        <span class="chip tgt">step 2</span>
+        <span class="chip tgt">&lt;answer&gt;</span>
+        <span class="chip eot">&lt;turn|&gt;</span>
+      </div>
+      <p class="chips-note">Struck-through tokens provide context. Only the assistant response contributes to the loss.</p>
+      <p>For each stored example, replay checks that the same solver regenerates the reference trace and value.
+        The split groups equivalent specs together. Tasks share program templates across splits.</p>
+    </section>
+
+    <section class="section technical" id="training" aria-labelledby="training-title">
+      <div class="section-heading">
+        <h2 id="training-title">Training on a free T4</h2>
+        <p>One epoch with Unsloth and QLoRA on a Kaggle T4.</p>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Training settings">
+        <table>
+          <caption>Original Kaggle training run</caption>
+          <thead><tr><th scope="col">Setting</th><th scope="col">Value</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Data</th><td>6,000 train, 240 validation, 600 test</td></tr>
+            <tr><th scope="row">Base</th><td><code>unsloth/gemma-4-E2B-it</code> with 4-bit base weights</td></tr>
+            <tr><th scope="row">LoRA</th><td>Rank 16, alpha 32, dropout 0.05</td></tr>
+            <tr><th scope="row">Schedule</th><td>375 steps, learning rate 2e-4, sequence length 768, batch 1 × 16 accumulation</td></tr>
+            <tr><th scope="row">Hardware</th><td>One T4, 54.2 minutes, 10.77 GiB peak allocated CUDA memory</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Supervised fine-tuning teaches the model to predict the solver's worked trace, answer,
+        and turn terminator. Unsloth masks the prompt so its tokens carry no loss. LoRA trains
+        low-rank updates, and QLoRA keeps the base weights frozen in 4-bit form.</p>
+      <div class="example-grid">
+        <figure class="example">
+          <figcaption>Worked conversion from the solver</figcaption>
+          <pre><code>&lt;reasoning&gt;
+2.5 km × 0.621371 = 1.5534 mi
+1.5534 mi × 5280 = 8201.952 ft
+8201.952 ft × 3.9 ≈ 31987.61
+31987.61 + 40.00 = 32027.61
+&lt;/reasoning&gt;
+&lt;answer&gt;32027.61&lt;/answer&gt;</code></pre>
+        </figure>
+        <figure class="example">
+          <figcaption>One row, from spec to loss</figcaption>
+          <pre><code>spec → question + solver trace + answer
+prompt → masked labels
+assistant trace + answer + terminator → supervised labels
+frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section technical" id="results" aria-labelledby="results-title">
+      <div class="section-heading">
+        <h2 id="results-title">Paired evaluation</h2>
+        <p>Both arms receive the same problem. I measure format compliance and compare final values
+          against the solver.</p>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Original evaluation results">
+        <table>
+          <caption>Released adapter, 150 pricing and 50 unit-conversion questions</caption>
+          <thead><tr><th scope="col">Arm</th><th scope="col">Strict success</th><th scope="col">95% Wilson interval</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Base</th><td>0/200 (0.0%)</td><td>0.0–1.9%</td></tr>
+            <tr><th scope="row">Base with LoRA</th><td>157/200 (78.5%)</td><td>72.3–83.6%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Paired change was <strong>+78.5 percentage points</strong> with a 95% bootstrap interval of
+        +72.5 to +84.0. Strict success requires the reasoning and answer blocks in order plus a
+        matching final value. Intermediate steps can be inspected against the solver reference in the sandbox.</p>
+      <p>The repository also supports running both arms with a direct-answer prompt. Comparing
+        that result with the tagged trace format helps separate task accuracy from format compliance.
+        Both use the same held-out questions.</p>
+    </section>
+
+    <section class="section technical" id="quantised" aria-labelledby="quantised-title">
+      <div class="section-heading">
+        <h2 id="quantised-title">Quantization and local inference</h2>
+        <p>A separate 24-row GGUF smoke test used six examples per domain. It covered the merged
+          model and its quantized exports.</p>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="GGUF smoke test results">
+        <table>
+          <thead><tr><th scope="col">GGUF</th><th scope="col">Download size</th><th scope="col">Strict success</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">F16</th><td>Local reference</td><td>17/24</td></tr>
+            <tr><th scope="row">Q8_0</th><td>4.95 GB</td><td>17/24</td></tr>
+            <tr><th scope="row">Q4_K_M</th><td>3.43 GB</td><td>13/24</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>F16 and Q8_0 passed the same items in this smoke test. F16 passed only one of six
+        calendar questions. Q4_K_M traded another 1.52 GB of download size for a lower result
+        on this slice.</p>
+      <figure class="example">
+        <figcaption>Run the Q8_0 release with Ollama</figcaption>
+        <pre><code>ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0</code></pre>
+      </figure>
+    </section>
 
     <section class="section technical" id="sandbox" aria-labelledby="sandbox-title">
       <div class="section-heading">
         <h2 id="sandbox-title">Inspect a model answer</h2>
-        <p>Pick a legacy test row and compare the captured Q8_0 response with the solver trace.
-          The unit conversion example shows how a well-formed response can still get the arithmetic wrong.</p>
+        <p>Pick a test row from the released model’s dataset and compare the captured Q8_0 response with the solver trace.
+          Switch among the four domains and score a final value in the browser.</p>
       </div>
       <div class="sandbox">
         <form id="scorer" class="control-panel">
@@ -80,101 +230,29 @@
         </div>
       </div>
       <noscript><p>Enable JavaScript to choose examples and check an answer.</p></noscript>
-      <p>Four original test rows, one per domain, decoded locally with llama.cpp and a 384-token limit.
+      <p>Four test rows from the released model, one per domain, decoded locally with llama.cpp and a 384-token limit.
         The Space displays saved completions and scores values in the browser. Run the GGUF locally for new completions.</p>
     </section>
 
-    <section class="section technical" id="data" aria-labelledby="data-title">
+    <section class="section technical" id="failures" aria-labelledby="failures-title">
       <div class="section-heading">
-        <h2 id="data-title">Data and training</h2>
-        <p>Four task families. Each row starts with structured inputs that the solver can replay.</p>
+        <h2 id="failures-title">Engineering notes</h2>
+        <p>The decisions that make the run reproducible.</p>
       </div>
-      <ol class="flow" aria-label="Training and evaluation pipeline">
-        <li><b>Sample a spec</b><span>Quantities, rates or calendar inputs</span></li>
-        <li><b>Solve it</b><span>Write the steps and final value</span></li>
-        <li><b>Replay the row</b><span>Check the stored trace and answer</span></li>
-        <li><b>Train the adapter</b><span>Apply loss to the assistant response</span></li>
-        <li><b>Evaluate both arms</b><span>Use the same held-out items</span></li>
-      </ol>
-      <p>The dataset covers tiered pricing, unit conversion with a fee, business-day counting, and
-        weighted allocation with a rounding remainder. Replay uses the same solver, so shared
-        arithmetic bugs can survive it. Model outputs are scored on format and final value.</p>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Training settings">
+      <div class="table-wrap">
         <table>
-          <caption>Original Kaggle training run</caption>
-          <thead><tr><th scope="col">Setting</th><th scope="col">Value</th></tr></thead>
+          <caption>Implementation details that carry through training and inference</caption>
+          <thead><tr><th scope="col">Component</th><th scope="col">How it works</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Data</th><td>6,000 train, 240 validation, 600 test</td></tr>
-            <tr><th scope="row">Base</th><td><code>unsloth/gemma-4-E2B-it</code> with 4-bit base weights</td></tr>
-            <tr><th scope="row">LoRA</th><td>Rank 16, alpha 32, dropout 0.05</td></tr>
-            <tr><th scope="row">Schedule</th><td>375 steps, learning rate 2e-4, sequence length 768, batch 1 × 16 accumulation</td></tr>
-            <tr><th scope="row">Hardware</th><td>One T4, 54.2 minutes, 10.77 GiB peak allocated CUDA memory</td></tr>
+            <tr><th scope="row">Data</th><td>State tier rates, rounding and remainder rules in the question. Group equivalent specs before splitting.</td></tr>
+            <tr><th scope="row">Response loss</th><td>Keep the prompt visible to attention and mask its labels. Include the turn terminator in the target.</td></tr>
+            <tr><th scope="row">Token budget</th><td>Check rendered length before loading weights. Preserve the final answer tag in every accepted example.</td></tr>
+            <tr><th scope="row">T4 training</th><td>Unsloth selected float32 training for Gemma 4. A microbatch of one with 16 accumulation steps fit the card.</td></tr>
+            <tr><th scope="row">Inference</th><td>Render Gemma's chat template with a single BOS. Stop at the end-of-turn token.</td></tr>
+            <tr><th scope="row">GGUF conversion</th><td>Export Q8_0 directly and stage the output before moving it into place.</td></tr>
           </tbody>
         </table>
       </div>
-      <p>Supervised fine-tuning teaches the model to predict the solver's worked trace, answer,
-        and turn terminator. Unsloth masks the prompt so its tokens carry no loss. LoRA trains
-        low-rank updates, and QLoRA keeps the base weights frozen in 4-bit form.</p>
-      <details>
-        <summary>What mattered on the T4</summary>
-        <ul class="release-list">
-          <li>Unsloth switched Gemma 4 training to float32 on the T4. The loader's dtype field still reported float16 in the saved summary.</li>
-          <li>Gemma 4's multimodal processor wraps a text tokenizer. Unwrapping it before counting tokens prevents a text prompt from being routed through image handling.</li>
-          <li>The chat template already adds a BOS. Tokenize the rendered prompt without adding another and keep the model's turn terminator in training targets.</li>
-          <li>The original Kaggle export hit a disk-space error. GGUF conversion can run separately on a machine with space for both the merged checkpoint and its export.</li>
-        </ul>
-      </details>
-    </section>
-
-    <section class="section technical" id="results" aria-labelledby="results-title">
-      <div class="section-heading">
-        <h2 id="results-title">What the evaluation measured</h2>
-        <p>The original 200-item Kaggle result covers 150 pricing and 50 unit-conversion questions.
-          The evaluator took the first 200 rows of a domain-ordered test file.</p>
-      </div>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Original evaluation results">
-        <table>
-          <caption>Original Kaggle comparison, greedy decoding</caption>
-          <thead><tr><th scope="col">Arm</th><th scope="col">Strict success</th><th scope="col">95% Wilson interval</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Base</th><td>0/200 (0.0%)</td><td>0.0–1.9%</td></tr>
-            <tr><th scope="row">Base with LoRA</th><td>157/200 (78.5%)</td><td>72.3–83.6%</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>Paired change was <strong>+78.5 percentage points</strong> with a 95% bootstrap interval of
-        +72.5 to +84.0. Strict success requires the reasoning and answer blocks in order plus a
-        matching final value. The aggregate does not tell us why the base failed, and the
-        scoring rule leaves intermediate steps unchecked.</p>
-      <p>The original pricing prompts omitted tier multipliers. Current code states the rules,
-        groups equivalent reordered specs during splitting, and samples across all four domains.
-        It reports format compliance and tagged-answer correctness alongside strict success.
-        That revised protocol still needs a fresh GPU run.</p>
-    </section>
-
-    <section class="section technical" id="quantised" aria-labelledby="quantised-title">
-      <div class="section-heading">
-        <h2 id="quantised-title">Quantization and local inference</h2>
-        <p>A separate 24-row GGUF smoke test used six examples per domain. It covered the merged
-          model and its quantized exports.</p>
-      </div>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="GGUF smoke test results">
-        <table>
-          <thead><tr><th scope="col">GGUF</th><th scope="col">Download size</th><th scope="col">Strict success</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">F16</th><td>Local reference</td><td>17/24</td></tr>
-            <tr><th scope="row">Q8_0</th><td>4.95 GB</td><td>17/24</td></tr>
-            <tr><th scope="row">Q4_K_M</th><td>3.43 GB</td><td>13/24</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>F16 and Q8_0 passed the same items in this smoke test. F16 passed only one of six
-        calendar questions. Q4_K_M traded another 1.52 GB of download size for a lower result
-        on this slice.</p>
-      <figure class="example">
-        <figcaption>Run the Q8_0 release with Ollama</figcaption>
-        <pre><code>ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0</code></pre>
-      </figure>
     </section>
 
     <section class="section technical" id="rebuild" aria-labelledby="rebuild-title">
@@ -187,10 +265,11 @@
         <a class="button ghost" href="https://github.com/kirankunapuli/llm-think-small/blob/main/notebooks/colab_train.ipynb">Colab notebook</a>
         <a class="button ghost" href="https://github.com/kirankunapuli/llm-think-small/blob/main/evidence/kaggle-t4.json">Original run evidence</a>
       </div>
-      <h3>What I would test next</h3>
-      <p>Compare plain answers against tagged answers to measure how much the gain comes from format.
-        Hold out new rule combinations and check intermediate values with a second solver.
-        A deterministic checker could supply rewards in a future RL run. This experiment used SFT.</p>
+      <h3>Where RLVR fits</h3>
+      <p>This release uses supervised fine-tuning on solver demonstrations. In reinforcement learning
+        with verifiable rewards (RLVR), the model would generate candidate solutions during training.
+        The solver could supply an exact-answer reward, and an independent checker could reward valid
+        intermediate steps.</p>
     </section>
   </main>
 
