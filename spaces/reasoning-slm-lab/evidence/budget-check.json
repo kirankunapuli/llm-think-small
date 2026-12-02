@@ -1,0 +1,30 @@
+{
+  "base": {
+    "384": {
+      "strict_correct": 0,
+      "correct": 1,
+      "format_ok": 0,
+      "generation_limit_hit": 39
+    },
+    "768": {
+      "strict_correct": 1,
+      "correct": 8,
+      "format_ok": 2,
+      "generation_limit_hit": 30
+    }
+  },
+  "candidate": {
+    "384": {
+      "strict_correct": 27,
+      "correct": 27,
+      "format_ok": 40,
+      "generation_limit_hit": 0
+    },
+    "768": {
+      "strict_correct": 27,
+      "correct": 27,
+      "format_ok": 40,
+      "generation_limit_hit": 0
+    }
+  }
+}

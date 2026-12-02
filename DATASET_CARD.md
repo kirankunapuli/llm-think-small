@@ -24,11 +24,13 @@ Each example includes a question, a worked trace, and its final value. A Python 
 | `steps` | Reference solver trace |
 | `answer` | Decimal string or an ISO date |
 | `spec` | Structured solver inputs |
-| `schema_version` | `2` for current generated rows. Absent from the original release. |
+| `schema_version` | `3` for current generated rows. Version 2 used earlier calendar and allocation traces. The original release omitted this field. |
 
 ## Current generator
 
 The standard recipe creates 6,000 training rows, 240 validation rows, and 600 test rows, evenly divided among the four domains. It puts equivalent item orderings and weight permutations in the same split by deduplicating canonical specs. Pricing and allocation prompts state the calculation rules. The 2026 closure dates are a fixed list supplied in each calendar question.
+
+Calendar traces show the working days counted in each full or partial week, with a running total. Allocation traces express each exact share as a fraction of cents and show the floor before distributing leftover cents.
 
 ```bash
 python build/reason_data.py --out data --n 6000 --valid 240 --test 600

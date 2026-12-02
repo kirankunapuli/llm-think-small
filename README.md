@@ -1,67 +1,46 @@
-# Think Small: Building an SLM for Reasoning
+# Think Small · Building a Reasoning SLM
 
-I fine-tuned Gemma 4 E2B to return worked arithmetic and a final answer. A Python solver generates both from a structured problem specification. I used 4-bit QLoRA through Unsloth and trained for one epoch on one Kaggle T4.
+This project is part of a series where I learn by building. Here I wanted to find out how a small language model could learn to work through a problem before giving an answer.
 
-[Interactive write-up](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab) · [Model and GGUFs](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small) · [LoRA adapter and training summary](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora) · [Original dataset](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces)
+I took Gemma 4 E2B, disabled its built-in thinking mode, and fine-tuned it to write worked arithmetic before giving a final answer. On 200 held-out questions, the tuned model returned **152 correct answers in the requested format**.
 
-## What I trained
+[Interactive experiment](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab) · [Merged model and Q8_0 GGUF](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small) · [LoRA adapter and reproduction recipe](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora)
 
-The generator samples a spec, writes a question, and emits a trace as it computes the answer. Replay checks that the same solver produces the stored trace and answer. An independent check of the math would require a second implementation or hand-checked cases.
+## What I built
 
-| Domain | Task |
-| --- | --- |
-| Tiered pricing | Adjust unit prices, calculate line totals, then apply discount and tax |
-| Unit conversion | Follow one or two conversion steps, apply a unit price, and add a fee |
-| Business days | Advance a date using weekends and the supplied holiday list |
-| Weighted allocation | Floor each share to cents and distribute the remainder by weight |
+1. **Write a solver.** Generate pricing, unit-conversion, business-day, and weighted-allocation problems. A structured specification drives the question, worked trace, and exact answer. Calendar traces count workdays week by week. Allocation traces show the exact fraction of cents before flooring.
+2. **Separate equivalent problems.** Canonicalize specifications so reordering equivalent inputs cannot put the same problem in training and evaluation. The experiment used 6,000 training examples, 240 for validation, and a frozen 200-question test with 50 questions per domain.
+3. **Train on the worked answer.** Keep the 4-bit base weights frozen and train a 24.2M-parameter LoRA adapter for one epoch. Only the assistant trace, answer, and turn terminator contribute to the loss. I used rank 16, BF16 compute, a 768-token training sequence limit, and 375 optimizer steps.
+4. **Check what it learned.** Give both models the same questions and decode greedily. Check the response structure and compare the final value with the solver.
 
-For example, start with 2.5 km. At 0.621371 mi/km, half-up rounding to four decimals gives 1.5534 mi. At 5,280 ft/mi that is 8,201.952 ft. At 3.90 per ft, the rounded cost is 31,987.61. Add the 40.00 fee to get **32,027.61**.
+## Results
 
-In supervised fine-tuning (SFT), the model learns to predict the reference trace, answer, and turn terminator. The prompt gives context and its tokens carry no loss. LoRA trains small low-rank updates. QLoRA keeps the base weights frozen in 4-bit form while training those updates. The run used 24,158,208 trainable parameters, 6,000 rows, 375 steps, a 768-token budget, and a microbatch of 1 with 16 accumulation steps. It took 54.2 minutes and peaked at 10.77 GiB of CUDA memory allocated by PyTorch.
+| Held-out questions | Gemma 4 E2B | With the reasoning adapter |
+| --- | ---: | ---: |
+| Tiered pricing | 0/50 | 40/50 |
+| Unit conversion | 0/50 | 43/50 |
+| Business days | 0/50 | 24/50 |
+| Weighted allocation | 0/50 | 45/50 |
+| **Correct value in the requested format** | **0/200** | **152/200** |
+| Valid trace format | 0/200 | 199/200 |
+| Reached the 384-token generation limit | 195/200 | 1/200 |
 
-## What the Kaggle run measured
+Strict success requires a reasoning block followed by an answer block with the correct final value. The scorer leaves the intermediate steps for inspection. Both models ran with thinking mode disabled and the same 384-token generation budget.
 
-| Arm | Strict success | 95% Wilson interval |
-| --- | --- | --- |
-| Base | 0/200 (0.0%) | 0.0–1.9% |
-| Base with LoRA adapter | 157/200 (78.5%) | 72.3–83.6% |
+## What I learned
 
-Strict success required a reasoning block followed by an answer block and a matching final value. The paired change was **+78.5 percentage points** with a 95% bootstrap interval of **+72.5 to +84.0**.
+- **A score depends on what you ask the model to produce.** On the same 40 questions, doubling the generation budget to 768 tokens increased the base model’s correct tagged values from 1 to 8. Its strict score rose from 0 to 1. The tuned model stayed at 27 strict successes, finishing every response within either budget.
+- **Readable working makes mistakes easier to find.** The model returned well-formed traces on 199 of 200 questions and still got 48 final answers wrong. Business-day counting was the weakest domain. The Space lets you inspect a wrong answer against the solver.
+- **Demonstrations can teach a procedure within a task family.** These examples share four synthetic templates. Holding out new rules and checking individual steps would be the next tests of transfer.
 
-The release run evaluated **150 pricing and 50 unit-conversion questions** using the original trace-and-answer task. The metric measures the response contract and final value. Step-level accuracy and transfer to new problem families are separate questions.
+## Reproduce or run it
 
-The [run evidence](evidence/kaggle-t4.json) links the published adapter summary and dataset revision. The current pipeline pairs both arms across all four domains, measures tagged traces and direct answers, and reports format compliance.
+The [adapter repository](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro) includes the exact split recipes, seed provenance, hashes, and package versions. The [Space](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab#results) links the paired results and generated outputs. The [training script](build/train_sft.py), [evaluator](build/evaluate.py), and [solver](build/reason_data.py) are in this repository.
 
-## Run the current pipeline
-
-1. Open the [Kaggle notebook](notebooks/kaggle_train.ipynb) with internet and GPU T4 x2 enabled, or open the [Colab notebook](notebooks/colab_train.ipynb) with a T4 runtime. Kaggle training uses one of its two GPUs.
-2. Run the cells through evaluation. The public clone needs no GitHub credentials. To publish a new run, set `HF_NAMESPACE` to your account or organization and supply an `HF_TOKEN` secret with write access. Leave the namespace blank for local-only results.
-3. Save `results/base.json`, `results/tuned.json`, `results/comparison.json` and `out/tuned/train_summary.json` with your run outputs.
-
-Current data generation states tier multipliers, rounding, and remainder rules in the questions and groups equivalent reordered specs before splitting. It shares the same solver with the original run. Use the pinned original dataset and [release source](https://github.com/kirankunapuli/llm-think-small/tree/9a0e0b9) to inspect that experiment.
-
-```bash
-python build/reason_data.py --out data --n 6000 --valid 240 --test 600
-python build/evaluate.py --model unsloth/gemma-4-E2B-it --data data/test.jsonl --limit 200 --out results/base.json
-python build/evaluate.py --model unsloth/gemma-4-E2B-it --adapter out/tuned --data data/test.jsonl --limit 200 --out results/tuned.json
-python build/evaluate.py --compare results/base.json results/tuned.json --out results/comparison.json
-```
-
-The 200-item sample contains 50 rows per domain. The notebooks also run both arms with `--prompt-style direct --max-new-tokens 64` on the same questions. Omit `--limit` to score the entire split. Install the notebook's Unsloth stack for training. For local checks, use `pip install -r requirements.txt pytest ruff` and `python -m pytest`.
-
-## Try the released model
-
-The two GGUF downloads are **4.95 GB** for Q8_0 and **3.43 GB** for Q4_K_M. In the original 24-item GGUF check, six questions per domain, F16 and Q8_0 each passed 17 items and Q4_K_M passed 13. This was a small smoke test. The [Space](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab#sandbox) shows four captured Q8_0 completions from a separate local check.
+The [merged model card](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small) has a Transformers example. For Ollama:
 
 ```bash
 ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0
 ```
 
-For Transformers inference, see the [published model card](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small). Use the training system prompt and render the model's chat template with thinking disabled. Avoid adding another BOS to the rendered prompt.
-
-## What I would test next
-
-- Hold out generator rules or task compositions and write an independent step checker. This would test transfer and find traces that reach the right answer through an incorrect intermediate value.
-- A deterministic solver can supply a reward for a future reinforcement learning experiment. This run used SFT with QLoRA.
-
-Project code is MIT. Gemma 4 weights are based on the [Apache-2.0 upstream model](https://huggingface.co/google/gemma-4-E2B-it).
+Project code is MIT. The model builds on [Gemma 4 E2B](https://huggingface.co/google/gemma-4-E2B-it), released under Apache 2.0.

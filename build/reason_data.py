@@ -213,22 +213,34 @@ def spec_days(rng: random.Random) -> dict:
     }
 
 
-def solve_days(spec: dict) -> tuple[list[str], str]:
+def solve_days(spec: dict, *, detailed_trace: bool = False) -> tuple[list[str], str]:
     holiday_set = {date.fromisoformat(h) for h in spec["holidays"]}
     current = date.fromisoformat(spec["start"])
     steps = [f"Start {current.isoformat()}, a {current.strftime('%A')}"]
     remaining = spec["days"]
     skipped: list[str] = []
+    week_start = current + timedelta(days=1)
+    workdays = weekends = holidays = 0
     while remaining > 0:
         current += timedelta(days=1)
         if current.weekday() >= 5:
             skipped.append(f"{current.isoformat()} {current.strftime('%A')} weekend")
-            continue
-        if current in holiday_set:
+            weekends += 1
+        elif current in holiday_set:
             skipped.append(f"{current.isoformat()} holiday")
-            continue
-        remaining -= 1
-    if skipped:
+            holidays += 1
+        else:
+            remaining -= 1
+            workdays += 1
+        if detailed_trace and (current.weekday() == 6 or not remaining):
+            steps.append(
+                f"{week_start.isoformat()} to {current.isoformat()}: "
+                f"{workdays} workdays, {weekends} weekend days, {holidays} weekday holidays. "
+                f"Counted {spec['days'] - remaining} of {spec['days']} workdays."
+            )
+            week_start = current + timedelta(days=1)
+            workdays = weekends = holidays = 0
+    if skipped and not detailed_trace:
         shown = "; ".join(skipped[:6])
         more = "" if len(skipped) <= 6 else f"; and {len(skipped) - 6} more"
         steps.append(f"Skipped {len(skipped)} non-working days: {shown}{more}")
@@ -259,7 +271,7 @@ def spec_alloc(rng: random.Random) -> dict:
     }
 
 
-def solve_alloc(spec: dict) -> tuple[list[str], str]:
+def solve_alloc(spec: dict, *, detailed_trace: bool = False) -> tuple[list[str], str]:
     total = Decimal(spec["total"])
     weights = spec["weights"]
     denominator = sum(weights)
@@ -268,9 +280,16 @@ def solve_alloc(spec: dict) -> tuple[list[str], str]:
     exact = [(total * Decimal(w) / Decimal(denominator)) for w in weights]
     floored = [value.quantize(CENT, rounding="ROUND_FLOOR") for value in exact]
     for index, (w, value, floor) in enumerate(zip(weights, exact, floored, strict=True), start=1):
-        steps.append(
-            f"Share {index}: {money(total)} x {w}/{denominator} = {money(value)}, floor {money(floor)}"
-        )
+        if detailed_trace:
+            numerator = int(total / CENT) * w
+            steps.append(
+                f"Share {index}: {numerator}/{denominator} cents, "
+                f"floor to {int(floor / CENT)} cents = {money(floor)}."
+            )
+        else:
+            steps.append(
+                f"Share {index}: {money(total)} x {w}/{denominator} = {money(value)}, floor {money(floor)}"
+            )
 
     remainder_cents = int(((total - sum(floored)) / CENT).to_integral_value(rounding=ROUND_HALF_UP))
     steps.append(f"Unallocated after flooring = {money(total - sum(floored))}, {remainder_cents} cents")
@@ -313,14 +332,21 @@ DOMAINS = {
 }
 
 
-def make_row(domain: str, seed: int) -> dict:
-    spec_fn, solve_fn, ask_fn = DOMAINS[domain]
+def solve_spec(domain: str, spec: dict, schema_version: int) -> tuple[list[str], str]:
+    _, solve, _ = DOMAINS[domain]
+    if schema_version == 3 and domain in ("business_days", "rate_allocation"):
+        return solve(spec, detailed_trace=True)
+    return solve(spec)
+
+
+def make_row(domain: str, seed: int, *, schema_version: int = 3) -> dict:
+    spec_fn, _, ask_fn = DOMAINS[domain]
     rng = random.Random(seed)
     spec = spec_fn(rng)
-    steps, answer = solve_fn(spec)
+    steps, answer = solve_spec(domain, spec, schema_version)
     return {
         "domain": domain,
-        "schema_version": 2,
+        "schema_version": schema_version,
         "seed": seed,
         "question": ask_fn(spec),
         "steps": steps,
@@ -339,12 +365,15 @@ def verify_row(row: dict) -> tuple[bool, str]:
     domain = row["domain"]
     if domain not in DOMAINS:
         return False, "unknown_domain"
-    _, solve_fn, ask_fn = DOMAINS[domain]
+    _, _, ask_fn = DOMAINS[domain]
     if row["spec"].get("domain") != domain:
         return False, "spec_domain_mismatch"
-    if row.get("schema_version") == 2 and row.get("question") != ask_fn(row["spec"]):
+    schema_version = row.get("schema_version", 1)
+    if schema_version not in (1, 2, 3):
+        return False, "unknown_schema_version"
+    if schema_version >= 2 and row.get("question") != ask_fn(row["spec"]):
         return False, "question_drift"
-    steps, answer = solve_fn(row["spec"])
+    steps, answer = solve_spec(domain, row["spec"], schema_version)
     if answer != row["answer"]:
         return False, f"answer_drift {row['answer']} vs {answer}"
     if steps != row["steps"]:
@@ -363,7 +392,7 @@ def split_key(row: dict) -> str:
 
 
 def build_split(
-    domain: str, count: int, seed_base: int, exclude: set[str] | None = None
+    domain: str, count: int, seed_base: int, exclude: set[str] | None = None, *, schema_version: int = 3
 ) -> list[dict]:
     """Collect `count` distinct questions, or fail instead of spinning forever.
 
@@ -385,7 +414,7 @@ def build_split(
                 f"{domain}: only {len(rows)} of {count} unique questions after {limit} seeds; "
                 f"widen the spec space in spec_{domain.split('_')[0]}()"
             )
-        row = make_row(domain, seed)
+        row = make_row(domain, seed, schema_version=schema_version)
         seed += 1
         key = split_key(row)
         if key in seen:

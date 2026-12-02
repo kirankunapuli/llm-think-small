@@ -1,0 +1,139 @@
+{
+  "title": "Building a Reasoning SLM",
+  "test_rows": 200,
+  "test_sha256": "54c082dfed4acf850cf4e77b99c9c255ebe1841843c8571040de274e15aea2f1",
+  "archived_data_revision": "82085bdf8166a5ef2b25674d8c655a6fa12977bc",
+  "base_revision": "d36bdd3855c82a6a1a23f7c459b749f5724ae75d",
+  "decoding": {
+    "sample": false,
+    "max_new_tokens": 384,
+    "batch_size": 20
+  },
+  "arms": {
+    "base": {
+      "strict_correct": {
+        "n": 200,
+        "correct": 0,
+        "accuracy": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.018846005918320894
+      },
+      "answer_correct": {
+        "n": 200,
+        "correct": 3,
+        "accuracy": 0.015,
+        "ci_low": 0.005114145184492387,
+        "ci_high": 0.043166480556278884
+      },
+      "format_ok": {
+        "n": 200,
+        "correct": 0,
+        "accuracy": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.018846005918320894
+      },
+      "generation_limit_hit": 195,
+      "by_domain_strict": {
+        "business_days": {
+          "n": 50,
+          "correct": 0,
+          "accuracy": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.07135003417431873
+        },
+        "rate_allocation": {
+          "n": 50,
+          "correct": 0,
+          "accuracy": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.07135003417431873
+        },
+        "tiered_pricing": {
+          "n": 50,
+          "correct": 0,
+          "accuracy": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.07135003417431873
+        },
+        "unit_chain": {
+          "n": 50,
+          "correct": 0,
+          "accuracy": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.07135003417431873
+        }
+      }
+    },
+    "candidate": {
+      "strict_correct": {
+        "n": 200,
+        "correct": 152,
+        "accuracy": 0.76,
+        "ci_low": 0.69626534544272,
+        "ci_high": 0.8139347314797533
+      },
+      "answer_correct": {
+        "n": 200,
+        "correct": 152,
+        "accuracy": 0.76,
+        "ci_low": 0.69626534544272,
+        "ci_high": 0.8139347314797533
+      },
+      "format_ok": {
+        "n": 200,
+        "correct": 199,
+        "accuracy": 0.995,
+        "ci_low": 0.9722256001302286,
+        "ci_high": 0.999116854010634
+      },
+      "generation_limit_hit": 1,
+      "by_domain_strict": {
+        "business_days": {
+          "n": 50,
+          "correct": 24,
+          "accuracy": 0.48,
+          "ci_low": 0.3479691239550571,
+          "ci_high": 0.6148848774119157
+        },
+        "rate_allocation": {
+          "n": 50,
+          "correct": 45,
+          "accuracy": 0.9,
+          "ci_low": 0.7863950966521162,
+          "ci_high": 0.956524876008429
+        },
+        "tiered_pricing": {
+          "n": 50,
+          "correct": 40,
+          "accuracy": 0.8,
+          "ci_low": 0.6696262789551477,
+          "ci_high": 0.8875637005402612
+        },
+        "unit_chain": {
+          "n": 50,
+          "correct": 43,
+          "accuracy": 0.86,
+          "ci_low": 0.738135428014719,
+          "ci_high": 0.9304925473797714
+        }
+      }
+    }
+  },
+  "paired": {
+    "base-vs-candidate": {
+      "delta": {
+        "n": 200,
+        "base_rate": 0.0,
+        "tuned_rate": 0.76,
+        "delta": 0.76,
+        "ci_low": 0.7,
+        "ci_high": 0.82,
+        "tuned_wins": 152,
+        "base_wins": 0,
+        "ties": 48,
+        "iterations": 5000
+      },
+      "mcnemar_p": 3.503246160812043e-46
+    }
+  }
+}

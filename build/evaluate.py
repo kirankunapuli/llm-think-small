@@ -101,11 +101,15 @@ def needs_special_tokens(tokenizer, prompts: list[str]) -> bool:
     return not all(prompt.startswith(bos) for prompt in prompts)
 
 
-def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_size: int) -> list[str]:
+def generate(
+    model, tokenizer, prompts: list[str], max_new_tokens: int, batch_size: int
+) -> list[tuple[str, bool]]:
     device = next(model.parameters()).device
     pad_id = tokenizer.pad_token_id
     if pad_id is None:
         pad_id = tokenizer.eos_token_id
+    eos = model.generation_config.eos_token_id
+    stop_ids = set(eos if isinstance(eos, (list, tuple)) else [eos])
     outputs = []
     for start in range(0, len(prompts), batch_size):
         chunk = prompts[start : start + batch_size]
@@ -124,8 +128,12 @@ def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_si
                 num_beams=1,
                 pad_token_id=pad_id,
             )
-        new = ids[:, enc["input_ids"].shape[1] :]
-        outputs.extend(tokenizer.batch_decode(new, skip_special_tokens=True))
+        new = ids[:, enc["input_ids"].shape[1] :].tolist()
+        decoded = tokenizer.batch_decode(new, skip_special_tokens=True)
+        outputs.extend(
+            (completion, len(tokens) == max_new_tokens and stop_ids.isdisjoint(tokens))
+            for completion, tokens in zip(decoded, new, strict=True)
+        )
         done = min(start + batch_size, len(prompts))
         if (start // batch_size) % 5 == 0:
             print(f"  generated {done}/{len(prompts)}", flush=True)
@@ -213,7 +221,10 @@ def evaluate(args) -> dict:
     completions = generate(model, tokenizer, prompts, args.max_new_tokens, args.batch_size)
     wall = time.monotonic() - started
 
-    items = [score_row(row, text, args.prompt_style) for row, text in zip(rows, completions, strict=True)]
+    items = [
+        score_row(row, text, args.prompt_style) | {"generation_limit_hit": limit_hit}
+        for row, (text, limit_hit) in zip(rows, completions, strict=True)
+    ]
     n = len(items)
     result = {
         "model": args.model,
@@ -231,6 +242,7 @@ def evaluate(args) -> dict:
         "format_ok": rate(sum(1 for i in items if i["format_ok"]), n),
         "answer_correct": rate(sum(1 for i in items if i["correct"]), n),
         "strict_correct": rate(sum(1 for i in items if i["strict_correct"]), n),
+        "generation_limit_hit": sum(i["generation_limit_hit"] for i in items),
         "mean_completion_words": round(
             sum(i["completion_words"] for i in items) / n, 1
         )

@@ -40,6 +40,32 @@ def test_tampered_step_fails_verification():
     assert why == "steps_drift"
 
 
+def test_calendar_trace_counts_partial_weeks_and_weekday_holidays():
+    spec = {"start": "2026-04-02", "days": 3, "holidays": ["2026-04-03"]}
+    steps, answer = rd.solve_days(spec, detailed_trace=True)
+    assert answer == "2026-04-08"
+    assert steps[1:3] == [
+        "2026-04-03 to 2026-04-05: 0 workdays, 2 weekend days, 1 weekday holidays. Counted 0 of 3 workdays.",
+        "2026-04-06 to 2026-04-08: 3 workdays, 0 weekend days, 0 weekday holidays. Counted 3 of 3 workdays.",
+    ]
+
+
+def test_allocation_trace_keeps_the_exact_fraction_before_flooring():
+    spec = {"total": "1000", "weights": [2, 2, 2]}
+    steps, answer = rd.solve_alloc(spec, detailed_trace=True)
+    assert "200000/6 cents, floor to 33333 cents" in steps[1]
+    assert answer == "333.34"
+
+
+@pytest.mark.parametrize("domain", ["business_days", "rate_allocation"])
+def test_previous_trace_schema_remains_verifiable(domain):
+    old = rd.make_row(domain, 99, schema_version=2)
+    revised = rd.make_row(domain, 99)
+    assert old["steps"] != revised["steps"]
+    assert old["answer"] == revised["answer"]
+    assert rd.verify_row(old) == rd.verify_row(revised) == (True, "ok")
+
+
 def test_pricing_contains_tiers_and_question_drift_is_detected():
     row = rd.make_row("tiered_pricing", 17)
     for item in row["spec"]["items"]:

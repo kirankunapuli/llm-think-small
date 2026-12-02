@@ -43,48 +43,53 @@
 
 (() => {
   const ROWS = [
-    {
-      "domain": "tiered_pricing",
-      "seed": 900017,
-      "question": "A quote has 4 lines: 750 x PROD-STORAGE at a list price of 3.75 with the quantity tier applied; 40 x PROD-SANDBOX at a list price of 49.5; 750 x PROD-SUPPORT at a list price of 185 with the quantity tier applied; 100 x PROD-API at a list price of 0.018 with the quantity tier applied. A 5% discount applies to the subtotal, and 7.5% tax applies to the discounted amount. Round every money amount to two decimals. What is the final total?",
-      "answer": "124908.87",
-      "trace": "Line 1: 750 x 3.75 x 0.85 tier = 750 x 3.1875 = 2390.63\nLine 2: 40 x 49.5 = 1980.00\nLine 3: 750 x 185 x 0.85 tier = 750 x 157.25 = 117937.50\nLine 4: 100 x 0.018 x 0.92 tier = 100 x 0.0166 = 1.66\nSubtotal = 122309.79\nDiscount 5% of 122309.79 = 6115.49\nNet after discount = 122309.79 - 6115.49 = 116194.30\nTax 7.5% of 116194.30 = 8714.57\nTotal = 116194.30 + 8714.57 = 124908.87",
-      "label": "Tiered pricing",
-      "completion": "<reasoning>\nLine 1: 750 x 3.75 x 0.85 tier = 750 x 3.1875 = 2390.63\nLine 2: 40 x 49.5 = 1980.00\nLine 3: 750 x 185 x 0.85 tier = 750 x 157.25 = 117937.50\nLine 4: 100 x 0.018 x 0.92 tier = 100 x 0.0166 = 1.66\nSubtotal = 122309.79\nDiscount 5% of 122309.79 = 6115.49\nNet after discount = 122309.79 - 6115.49 = 116194.30\nTax 7.5% of 116194.30 = 8714.57\nTotal = 116194.30 + 8714.57 = 124908.87\n</reasoning>\n<answer>\n124908.87\n</answer>"
-    },
-    {
-      "domain": "unit_chain",
-      "seed": 901017,
-      "question": "Convert 2.5 km as follows: km to mi at 0.621371, then mi to ft at 5280. Keep four decimals on each conversion. Then price the result at 3.9 per ft and add a fixed fee of 40. Round money to two decimals. What is the total cost?",
-      "answer": "32027.61",
-      "trace": "Start with 2.5 km\n2.5 km x 0.621371 = 1.5534 mi\n1.5534 mi x 5280 = 8201.952 ft\n8201.952 ft x 3.9 per ft = 31987.61\nAdd the fixed fee 40.00: 31987.61 + 40.00 = 32027.61",
-      "label": "Unit conversion",
-      "completion": "<reasoning>\nStart with 2.5 km\n2.5 km x 0.621371 = 1.5534 mi\n1.5534 mi x 5280 = 8208.832 ft\n8208.832 ft x 3.9 per ft = 31914.44\nAdd the fixed fee 40.00: 31914.44 + 40.00 = 31954.44\n</reasoning>\n<answer>\n31954.44\n</answer>"
-    },
-    {
-      "domain": "business_days",
-      "seed": 902017,
-      "question": "A review is due 15 working days after 2026-03-14. Weekends do not count, and neither do these holidays in 2026: 2026-01-01, 2026-01-26, 2026-03-04, 2026-04-03, 2026-05-01, 2026-08-15, 2026-10-02, 2026-11-12, 2026-12-25. What is the due date? Answer as YYYY-MM-DD.",
-      "answer": "2026-04-06",
-      "trace": "Start 2026-03-14, a Saturday\nSkipped 8 non-working days: 2026-03-15 Sunday weekend; 2026-03-21 Saturday weekend; 2026-03-22 Sunday weekend; 2026-03-28 Saturday weekend; 2026-03-29 Sunday weekend; 2026-04-03 holiday; and 2 more\nAdvanced 15 working days from 2026-03-14 to 2026-04-06",
-      "label": "Business days",
-      "completion": "<reasoning>\nStart 2026-03-14, a Saturday\nSkipped 6 non-working days: 2026-03-15 Sunday weekend; 2026-03-21 Saturday weekend; 2026-03-22 Sunday weekend; 2026-03-28 Saturday weekend; 2026-03-29 Sunday weekend; 2026-04-03 holiday\nAdvanced 15 working days from 2026-03-14 to 2026-04-06\n</reasoning>\n<answer>\n2026-04-06\n</answer>"
-    },
-    {
-      "domain": "rate_allocation",
-      "seed": 903017,
-      "question": "Allocate 1000.00 across 4 lines with weights [3, 6, 3, 9]. Compute each share exactly, floor to cents, then give the leftover cents to the largest weight first (ties go to the earlier line). What amount does the largest weight receive?",
-      "answer": "428.58",
-      "trace": "Total to allocate 1000.00 across weights [3, 6, 3, 9], sum 21\nShare 1: 1000.00 x 3/21 = 142.86, floor 142.85\nShare 2: 1000.00 x 6/21 = 285.71, floor 285.71\nShare 3: 1000.00 x 3/21 = 142.86, floor 142.85\nShare 4: 1000.00 x 9/21 = 428.57, floor 428.57\nUnallocated after flooring = 0.02, 2 cents\nAssign remaining cents to the largest weight first: 142.85, 285.72, 142.85, 428.58\nThe largest weight is 9 at index 4, allocated 428.58",
-      "label": "Weighted allocation",
-      "completion": "<reasoning>\nTotal to allocate 1000.00 across weights [3, 6, 3, 9], sum 21\nShare 1: 1000.00 x 3/21 = 142.86, floor 142.85\nShare 2: 1000.00 x 6/21 = 285.71, floor 285.71\nShare 3: 1000.00 x 3/21 = 142.86, floor 142.85\nShare 4: 1000.00 x 9/21 = 428.57, floor 428.57\nUnallocated after flooring = 0.02, 2 cents\nAssign remaining cents to the largest weight first: 142.85, 285.72, 142.85, 428.58\nThe largest weight is 9 at index 4, allocated 428.58\n</reasoning>\n<answer>\n428.58\n</answer>"
+  {
+    "label": "Tiered pricing",
+    "question": "A quote has 3 lines: 40 x PROD-SUPPORT at a list price of 185 and a price multiplier of 1; 12 x PROD-SEATS at a list price of 24 and a price multiplier of 1; 400 x PROD-SANDBOX at a list price of 49.5 and a price multiplier of 0.92. A 22% discount applies to the subtotal, and 20% tax applies to the discounted amount. Round the adjusted unit prices to four decimals. Round line totals, the discount and the tax to cents. Use half-up rounding throughout. What is the final total?",
+    "answer": "24246.14",
+    "trace": "Line 1: 40 x 185 = 7400.00\nLine 2: 12 x 24 = 288.00\nLine 3: 400 x 49.5 x 0.92 tier = 400 x 45.54 = 18216.00\nSubtotal = 25904.00\nDiscount 22% of 25904.00 = 5698.88\nNet after discount = 25904.00 - 5698.88 = 20205.12\nTax 20% of 20205.12 = 4041.02\nTotal = 20205.12 + 4041.02 = 24246.14",
+    "outputs": {
+      "base": "<reasoning>\nFirst, calculate the subtotal for each product type.\n1. PROD-SUPPORT: Quantity = 40, List Price = 185, Multiplier = 1.\n   Cost per unit = $185 \\times 1 = 185$\n   Total cost for PROD-SUPPORT = $40 \\times 185 = 7400$\n\n2. PROD-SEATS: Quantity = 12, List Price = 24, Multiplier = 1.\n   Cost per unit = $24 \\times 1 = 24$\n   Total cost for PROD-SEATS = $12 \\times 24 = 288$\n\n3. PROD-SANDBOX: Quantity = 400, List Price = 49.5, Multiplier = 0.92.\n   Cost per unit = $49.5 \\times 0.92 = 45.54$\n   Total cost for PROD-SANDBOX = $400 \\times 45.54 = 18216$\n\nCalculate the subtotal before discount:\nSubtotal (PROD-SUPPORT) = 7400\nSubtotal (PROD-SEATS) = 288\nSubtotal (PROD-SANDBOX) = 18216\nInitial Subtotal = $7400 + 288 + 18216 = 25904$\n\nCalculate the discount (22%):\nDiscount amount = $25904 \\times 0.22$\nDiscount amount = $25904 \\times 0.22 = 5",
+      "candidate": "<reasoning>\nLine 1: 40 x 185 = 7400.00\nLine 2: 12 x 24 = 288.00\nLine 3: 400 x 49.5 x 0.92 tier = 400 x 45.54 = 18216.00\nSubtotal = 25904.00\nDiscount 22% of 25904.00 = 5698.88\nNet after discount = 25904.00 - 5698.88 = 20205.12\nTax 20% of 20205.12 = 4041.02\nTotal = 20205.12 + 4041.02 = 24246.14\n</reasoning>\n<answer>\n24246.14\n</answer>"
     }
-  ];
+  },
+  {
+    "label": "Unit conversion",
+    "question": "Convert 12 mi as follows: mi to ft at 5280. Keep four decimals on each conversion. Then price the result at 1.4 per ft and add a fixed fee of 250. Round money to two decimals. Use half-up rounding throughout. What is the total cost?",
+    "answer": "88954.00",
+    "trace": "Start with 12 mi\n12 mi x 5280 = 63360 ft\n63360 ft x 1.4 per ft = 88704.00\nAdd the fixed fee 250.00: 88704.00 + 250.00 = 88954.00",
+    "outputs": {
+      "base": "<reasoning>\nThe user wants to perform a multi-step calculation:\n1. Convert 12 miles to feet, using the conversion factor 1 mi = 5280 ft.\n2. Calculate the cost of the distance at a rate of 1.4 per foot.\n3. Add a fixed fee of 250.\n4. Round the monetary result to two decimal places using half-up rounding.\n\nStep 1: Convert miles to feet.\nDistance in miles = 12 mi\nConversion factor = 5280 ft/mi\nDistance in feet = $12 \\times 5280$\n$12 \\times 5280 = 63360$ ft.\nThe requirement is to keep four decimals on each conversion. Since 63360 is an exact integer, we write it as 63360.0000.\n\nStep 2: Calculate the cost of the distance.\nCost per foot = 1.4\nTotal cost of distance = $63360 \\times 1.4$\n$63360 \\times 1.4 = 63360 \\times (1 + 0.4) = 63360 + (63360 \\times 0.4)$\n$63360 \\times 0.4 = 25344$\n$63360 + 25344 = 88704$\nCost of distance = 88704.00\n\nStep 3: Add the fixed fee.\nFixed fee = 250\nTotal cost before rounding = $88704 + 250$",
+      "candidate": "<reasoning>\nStart with 12 mi\n12 mi x 5280 = 63360 ft\n63360 ft x 1.4 per ft = 88704.00\nAdd the fixed fee 250.00: 88704.00 + 250.00 = 88954.00\n</reasoning>\n<answer>\n88954.00\n</answer>"
+    }
+  },
+  {
+    "label": "Business days",
+    "question": "A review is due 12 working days after 2026-05-07. Weekends do not count, and neither do these holidays in 2026: 2026-01-01, 2026-01-26, 2026-03-04, 2026-04-03, 2026-05-01, 2026-08-15, 2026-10-02, 2026-11-12, 2026-12-25. What is the due date? Answer as YYYY-MM-DD.",
+    "answer": "2026-05-25",
+    "trace": "Start 2026-05-07, a Thursday\n2026-05-08 to 2026-05-10: 1 workdays, 2 weekend days, 0 weekday holidays. Counted 1 of 12 workdays.\n2026-05-11 to 2026-05-17: 5 workdays, 2 weekend days, 0 weekday holidays. Counted 6 of 12 workdays.\n2026-05-18 to 2026-05-24: 5 workdays, 2 weekend days, 0 weekday holidays. Counted 11 of 12 workdays.\n2026-05-25 to 2026-05-25: 1 workdays, 0 weekend days, 0 weekday holidays. Counted 12 of 12 workdays.\nAdvanced 12 working days from 2026-05-07 to 2026-05-25",
+    "outputs": {
+      "base": "<reasoning>\nThe start date is 2026-05-07.\nWe need to find the date that is 12 working days after this date.\nWorking days are Monday to Friday.\nHolidays in 2026 are: 2026-01-01, 2026-01-26, 2026-03-04, 2026-04-03, 2026-05-01, 2026-08-15, 2026-10-02, 2026-11-12, 2026-12-25.\n\nStart Date: 2026-05-07 (A Monday)\n\nWe count 12 working days starting from the day after 2026-05-07.\n\nDay 1: 2026-05-08 (Tuesday)\nDay 2: 2026-05-09 (Wednesday)\nDay 3: 2026-05-10 (Thursday)\nDay 4: 2026-05-11 (Friday)\nDay 5: 2026-05-12 (Saturday - Weekend, skip)\nDay 6: 2026-05-13 (Sunday - Weekend, skip)\nDay 7: 2026-05-14 (Monday)\nDay 8: 2026-05-15 (Tuesday)\nDay 9: 2026-05",
+      "candidate": "<reasoning>\nStart 2026-05-07, a Saturday\n2026-05-08 to 2026-05-10: 3 workdays, 0 weekend days, 0 weekday holidays. Counted 3 of 12 workdays.\n2026-05-11 to 2026-05-17: 5 workdays, 2 weekend days, 0 weekday holidays. Counted 8 of 12 workdays.\n2026-05-18 to 2026-05-21: 4 workdays, 0 weekend days, 0 weekday holidays. Counted 12 of 12 workdays.\nAdvanced 12 working days from 2026-05-07 to 2026-05-21\n</reasoning>\n<answer>\n2026-05-21\n</answer>"
+    }
+  },
+  {
+    "label": "Weighted allocation",
+    "question": "Allocate 1250.00 across 4 lines with weights [5, 9, 9, 7]. Compute each share exactly and floor to cents. Distribute leftover cents one per line in descending weight order, breaking ties by earlier line. What amount does the first line with the largest weight receive?",
+    "answer": "375.01",
+    "trace": "Total to allocate 1250.00 across weights [5, 9, 9, 7], sum 30\nShare 1: 625000/30 cents, floor to 20833 cents = 208.33.\nShare 2: 1125000/30 cents, floor to 37500 cents = 375.00.\nShare 3: 1125000/30 cents, floor to 37500 cents = 375.00.\nShare 4: 875000/30 cents, floor to 29166 cents = 291.66.\nUnallocated after flooring = 0.01, 1 cents\nAssign remaining cents to the largest weight first: 208.33, 375.01, 375.00, 291.66\nThe largest weight is 9 at index 2, allocated 375.01",
+    "outputs": {
+      "base": "<reasoning>\nThe total amount to allocate is $1250.00$.\nThe weights are $w_1 = 5$, $w_2 = 9$, $w_3 = 9$, $w_4 = 7$.\nThe sum of the weights is $W = 5 + 9 + 9 + 7 = 30$.\n\nStep 1: Calculate the share for each line based on the proportion of the total weight.\nThe share for line $i$ is $S_i = \\frac{w_i}{W} \\times \\text{Total Amount}$.\n\nLine 1 (weight 5):\n$S_1 = \\frac{5}{30} \\times 1250 = \\frac{1}{6} \\times 1250 = \\frac{1250}{6} = 208.3333...$\n\nLine 2 (weight 9):\n$S_2 = \\frac{9}{30} \\times 1250 = \\frac{3}{10} \\times 1250 = 0.3 \\times 1250 = 375.00$\n\nLine 3 (weight 9):\n$S_3 = \\frac{9}{30} \\times 1250 = 375.00$\n\nLine 4 (weight 7):\n$S_4 = \\frac{7}{30} \\times 1250 = \\frac{7}{30} \\times 1250 = \\frac{8750}{30} = \\frac{875}{3} = 291.666",
+      "candidate": "<reasoning>\nTotal to allocate 1250.00 across weights [5, 9, 9, 7], sum 30\nShare 1: 625000/30 cents, floor to 20833 cents = 208.33.\nShare 2: 1125000/30 cents, floor to 37500 cents = 375.00.\nShare 3: 1125000/30 cents, floor to 37500 cents = 375.00.\nShare 4: 875000/30 cents, floor to 29166 cents = 291.66.\nUnallocated after flooring = 0.01, 1 cents\nAssign remaining cents to the largest weight first: 208.33, 375.01, 375.00, 291.66\nThe largest weight is 9 at index 2, allocated 375.01\n</reasoning>\n<answer>\n375.01\n</answer>"
+    }
+  }
+];
 
   const select = document.getElementById("row");
   const question = document.getElementById("question");
   const trace = document.getElementById("trace");
   const completion = document.getElementById("completion");
+  const modelSelect = document.getElementById("model-output");
   const answer = document.getElementById("answer");
   const form = document.getElementById("scorer");
   const bar = document.getElementById("verdict-bar");
@@ -115,7 +120,7 @@
     const row = ROWS[Number(select.value)];
     question.textContent = row.question;
     trace.textContent = row.trace + "\n\nAnswer: " + row.answer;
-    completion.textContent = row.completion;
+    renderCompletion();
     answer.value = "";
     showResult("hold", "Ready", "Enter a final value to check it.");
   }
@@ -134,7 +139,12 @@
       `Submitted ${submitted}. Reference ${row.answer}.`);
   }
 
+  function renderCompletion() {
+    completion.textContent = ROWS[Number(select.value)].outputs[modelSelect.value];
+  }
+
   select.addEventListener("change", render);
+  modelSelect.addEventListener("change", renderCompletion);
   form.addEventListener("submit", score);
   render();
 })();
