@@ -68,6 +68,18 @@
           <li><b>Score paired</b><span>Base and tuned answer the same items; resample items, not runs</span></li>
         </ol>
       </figure>
+      <h3>Why turn off built-in thinking?</h3>
+      <p>I set <code>enable_thinking=False</code> for both models to test what the LoRA adapter
+        adds when Gemma answers in its ordinary response. During training, the adapter learns
+        from the solver’s worked steps, final value, and turn terminator. During evaluation,
+        the model works from the prompt alone. The solver supplies the reference answer for scoring.</p>
+      <p>The result is a model that shows its work on these four task families, with
+        152 correct, properly formatted answers out of 200. In the <a href="#failures">worked examples</a>,
+        it assigns a leftover cent correctly and also produces a well-formed calendar trace
+        that counts weekend days.</p>
+      <p>A follow-up would run the same questions with thinking enabled for both models.
+        That would show how much Gemma’s built-in mode helps on its own and whether the
+        adapter adds value when that mode is available.</p>
     </section>
 
     <section class="section technical" id="data" aria-labelledby="data-title">
