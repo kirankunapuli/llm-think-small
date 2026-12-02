@@ -1,46 +1,61 @@
 # Think Small · Building a Reasoning SLM
 
-This project is part of a series where I learn by building. Here I wanted to find out how a small language model could learn to work through a problem before giving an answer.
+This project is part of a series where I learn by building. How can a small language model learn to work through a problem before giving an answer?
 
-I took Gemma 4 E2B, disabled its built-in thinking mode, and fine-tuned it to write worked arithmetic before giving a final answer. On 200 held-out questions, the tuned model returned **152 correct answers in the requested format**.
+**152/200 held-out answers were correct and properly formatted.** I fine-tuned Gemma 4 E2B on 6,000 worked solutions from a Python solver, with Gemma’s built-in thinking disabled.
 
-[Interactive experiment](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab) · [Merged model and Q8_0 GGUF](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small) · [LoRA adapter and reproduction recipe](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora)
+**222 vs. 458 average generated tokens at the same 27/40 strict score.** On a balanced 40-question subset, the tuned model used **52% fewer generated tokens** with built-in thinking off.
 
-## What I built
+[Interactive experiment](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab) · [Merged model and Q8_0 GGUF](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small) · [LoRA adapter](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora)
 
-1. **Write a solver.** Generate pricing, unit-conversion, business-day, and weighted-allocation problems. A structured specification drives the question, worked trace, and exact answer. Calendar traces count workdays week by week. Allocation traces show the exact fraction of cents before flooring.
-2. **Separate equivalent problems.** Canonicalize specifications so reordering equivalent inputs cannot put the same problem in training and evaluation. The experiment used 6,000 training examples, 240 for validation, and a frozen 200-question test with 50 questions per domain.
-3. **Train on the worked answer.** Keep the 4-bit base weights frozen and train a 24.2M-parameter LoRA adapter for one epoch. Only the assistant trace, answer, and turn terminator contribute to the loss. I used rank 16, BF16 compute, a 768-token training sequence limit, and 375 optimizer steps.
-4. **Check what it learned.** Give both models the same questions and decode greedily. Check the response structure and compare the final value with the solver.
+## How it works
 
-## Results
+1. **Generate worked solutions.** The [solver](build/reason_data.py) draws a problem spec and writes the question, worked steps, and exact answer. Equivalent specs stay in the same split.
+2. **Train on assistant tokens.** The [training script](build/train_sft.py) masks the prompt from the loss. QLoRA trains 24.2M adapter parameters against a frozen 4-bit base for 375 steps.
+3. **Score both models on the same prompts.** The [evaluator](build/evaluate.py) checks the output structure and exact final value. The model generates its own solution during evaluation.
 
-| Held-out questions | Gemma 4 E2B | With the reasoning adapter |
+## Held-out results
+
+Both models used greedy decoding, thinking off, and a 384-token cap. The test was frozen before training, with 50 questions per domain.
+
+| Metric | Base | Tuned |
 | --- | ---: | ---: |
 | Tiered pricing | 0/50 | 40/50 |
 | Unit conversion | 0/50 | 43/50 |
 | Business days | 0/50 | 24/50 |
 | Weighted allocation | 0/50 | 45/50 |
-| **Correct value in the requested format** | **0/200** | **152/200** |
-| Valid trace format | 0/200 | 199/200 |
-| Reached the 384-token generation limit | 195/200 | 1/200 |
+| **Correct value and valid trace** | **0/200** | **152/200** |
+| Valid trace | 0/200 | 199/200 |
+| Hit the generation cap | 195/200 | 1/200 |
 
-Strict success requires a reasoning block followed by an answer block with the correct final value. The scorer leaves the intermediate steps for inspection. Both models ran with thinking mode disabled and the same 384-token generation budget.
+## Built-in thinking and token use
 
-## What I learned
+Same 40 questions, two batches of 20, with **768 total generated tokens per response** available in every setting. Token counts include the thinking channel. Scores use the visible response.
 
-- **A score depends on what you ask the model to produce.** On the same 40 questions, doubling the generation budget to 768 tokens increased the base model’s correct tagged values from 1 to 8. Its strict score rose from 0 to 1. The tuned model stayed at 27 strict successes, finishing every response within either budget.
-- **Readable working makes mistakes easier to find.** The model returned well-formed traces on 199 of 200 questions and still got 48 final answers wrong. Business-day counting was the weakest domain. The Space lets you inspect a wrong answer against the solver.
-- **Demonstrations can teach a procedure within a task family.** These examples share four synthetic templates. Holding out new rules and checking individual steps would be the next tests of transfer.
+| Model | Thinking | Avg. tokens | Correct value and valid trace | Hit cap | Generation time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Base | Off | 722 | 1/40 | 30/40 | 115s |
+| Base | On | 768 | 0/40 | 40/40 | 111s |
+| Tuned | Off | **222** | **27/40** | 0/40 | **74s** |
+| Tuned | On | 458 | 27/40 | 1/40 | 176s |
 
-## Reproduce or run it
+**On 35/40 questions, the thinking-enabled base was still in the thinking channel at cutoff.** This comparison measures performance within the budget. [Inference scorecard](spaces/reasoning-slm-lab/evidence/thinking-check.json)
 
-The [adapter repository](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro) includes the exact split recipes, seed provenance, hashes, and package versions. The [Space](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab#results) links the paired results and generated outputs. The [training script](build/train_sft.py), [evaluator](build/evaluate.py), and [solver](build/reason_data.py) are in this repository.
+## Where the model gets it right and wrong
 
-The [merged model card](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small) has a Transformers example. For Ollama:
+- **Weighted allocation passed.** The model floored the three shares and assigned the leftover cent to the highest-weight line, returning **583.34**.
+- **Business-day counting failed.** The model called a Friday a Sunday and counted the weekend, returning **June 29 instead of July 1**. The tags passed, but the date was wrong.
+
+The [worked examples](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab#failures) show the exact outputs beside the solver references. The score checks format and final values. The intermediate steps can be inspected separately.
+
+## Reproduce and run
+
+- [Split recipes, hashes, and package versions](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro)
+- [Training settings and measured run](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/blob/main/train_summary.json)
+- [Held-out evaluation evidence](spaces/reasoning-slm-lab/evidence/evaluation.json) and [tuned outputs](spaces/reasoning-slm-lab/evidence/balanced-candidate.json)
 
 ```bash
 ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0
 ```
 
-Project code is MIT. The model builds on [Gemma 4 E2B](https://huggingface.co/google/gemma-4-E2B-it), released under Apache 2.0.
+Project code is MIT. [Gemma 4 E2B](https://huggingface.co/google/gemma-4-E2B-it) is released under Apache 2.0.
