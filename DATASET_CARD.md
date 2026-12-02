@@ -2,6 +2,15 @@
 license: mit
 language:
   - en
+configs:
+  - config_name: default
+    data_files:
+      - split: train
+        path: train.jsonl
+      - split: validation
+        path: valid.jsonl
+      - split: test
+        path: test.jsonl
 task_categories:
   - text-generation
 tags:
@@ -26,18 +35,22 @@ Each example includes a question, a worked trace, and its final value. A Python 
 | `spec` | Structured solver inputs |
 | `schema_version` | `3` for current generated rows. Version 2 used earlier calendar and allocation traces. The original release omitted this field. |
 
-## Current generator
+## Released experiment files
 
-The standard recipe creates 6,000 training rows, 240 validation rows, and 600 test rows, evenly divided among the four domains. It puts equivalent item orderings and weight permutations in the same split by deduplicating canonical specs. Pricing and allocation prompts state the calculation rules. The 2026 closure dates are a fixed list supplied in each calendar question.
+These are the exact splits used for the published reasoning adapter and its held-out evaluation.
 
-Calendar traces show the working days counted in each full or partial week, with a running total. Allocation traces express each exact share as a fraction of cents and show the floor before distributing leftover cents.
+| File | Split | Rows | Trace schema | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| [train.jsonl](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/blob/main/train.jsonl) | Train | 6,000 | 3 | `c762e543beff1f8b60a36034609a122c89de2fc1bf98c21cfbe89fb227a94941` |
+| [valid.jsonl](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/blob/main/valid.jsonl) | Validation | 240 | 3 | `273ca7f75ae1927b34391d6c0d94d15b56d415a0ece857f536fb435568f1db96` |
+| [test.jsonl](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/blob/main/test.jsonl) | Held-out benchmark | 200 | 2 | `54c082dfed4acf850cf4e77b99c9c255ebe1841843c8571040de274e15aea2f1` |
 
-```bash
-python build/reason_data.py --out data --n 6000 --valid 240 --test 600
-```
+Each split is balanced across the four domains. Equivalent specifications are kept within one split.
+Schema 3 adds weekly running workday totals and exact fractions of cents to the reference traces.
+The held-out file retains its frozen schema-2 traces. The evaluation reads its questions and final
+values. The [Space sandbox](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab#sandbox)
+displays the stored test references.
 
-## Original Kaggle dataset
-
-The [original dataset revision](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/tree/82085bdf8166a5ef2b25674d8c655a6fa12977bc) used exact question-text deduplication. The original training and test files share no identical question strings, but 57 of the 150 allocation test rows have an equivalent set of weights and total in training when permutation order is ignored. The original pricing questions indicate that a tier applies and omit its multiplier. The historical 200-item Kaggle evaluation covers pricing and unit conversion.
-
-Both versions share problem templates across splits. They are intended for studying post-training and evaluation on synthetic tasks.
+The [generic generator](build/reason_data.py) can create new splits. For the released run,
+download the files above or use the [pinned split recipes](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro).
+These synthetic examples share four task templates across splits.

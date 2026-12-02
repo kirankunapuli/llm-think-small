@@ -25,7 +25,7 @@
       <a href="#results">Results</a>
       <a href="#quantised">Quantised</a>
       <a href="#sandbox">Sandbox</a>
-      <a href="#failures">Worked examples</a>
+      <a href="#worked-examples">Worked examples</a>
       <a href="#rebuild">Rebuild</a>
     </nav>
     <button id="theme" class="theme" type="button" hidden>
@@ -171,6 +171,9 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
       </div>
       <p><strong>The base hit the 384-token limit on 195/200 questions.</strong> Strict success
         requires a valid trace followed by the exact final value.</p>
+      <p><strong>Paired gain: +76 percentage points</strong> (95% bootstrap interval +70 to +82).
+        The adapter won 152 pairs, the base won zero, and 48 tied. Exact McNemar
+        <i>p</i> = 3.50 × 10<sup>−46</sup> under this prompt and generation cap.</p>
       <h3>What the token budget changes</h3>
       <p>On 40 shared questions, doubling the cap to 768 increased the base’s correct tagged
         values from 1 to 8, with strict success rising from 0 to 1. The tuned model stayed at 27 strict successes.</p>
@@ -201,7 +204,8 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
         lost one calendar and one allocation answer.</p>
       <p>Greedy decoding on the same 4-bit base, two batches of 20. Timing covers both batches.
         Scoring uses the visible response. Token counts include thinking.
-        <a href="evidence/thinking-check.json" target="_blank" rel="noopener">Inference scorecard</a></p>
+        <a href="evidence/thinking-check.json" target="_blank" rel="noopener">Inference scorecard</a> ·
+        <a href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/evaluate_thinking.py" target="_blank" rel="noopener">Inference script</a></p>
     </section>
 
     <section class="section technical" id="quantised" aria-labelledby="quantised-title">
@@ -217,6 +221,10 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
         <figcaption>Run the Q8_0 release with Ollama</figcaption>
         <pre><code>ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0</code></pre>
       </figure>
+      <p><strong>Q8_0 smoke check:</strong> the export loaded in llama.cpp and returned
+        60.45 on a held-out unit conversion. For custom decoding, use Gemma’s configured EOS
+        IDs, which include the end-of-turn token <code>&lt;turn|&gt;</code>.
+        <a href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small/blob/main/gguf-smoke.json" target="_blank" rel="noopener">Captured GGUF output</a></p>
     </section>
 
     <section class="section technical" id="sandbox" aria-labelledby="sandbox-title">
@@ -244,7 +252,7 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
         </div>
         <div class="inspection">
           <div>
-            <h3 id="reference-heading">Solver reference</h3>
+            <h3 id="reference-heading">Stored benchmark reference</h3>
             <pre id="trace" tabindex="0" aria-labelledby="reference-heading"></pre>
           </div>
           <div>
@@ -258,13 +266,13 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
         </div>
       </div>
       <noscript><p>Enable JavaScript to choose examples and check an answer.</p></noscript>
-      <p>These four rows come from the balanced test above. The Space displays saved completions
-        from the 4-bit evaluation and checks submitted values in the browser.</p>
+      <p>These four rows come from the balanced test above. The Space displays the stored reference steps and saved 4-bit completions.</p>
     </section>
 
-    <section class="section technical" id="failures" aria-labelledby="failures-title">
+    <section class="section technical" id="worked-examples" aria-labelledby="worked-examples-title">
+      <span id="failures" aria-hidden="true"></span>
       <div class="section-heading">
-        <h2 id="failures-title">Where the model gets it right and wrong</h2>
+        <h2 id="worked-examples-title">Where the model gets it right and wrong</h2>
         <p>Two held-out answers, with solver references and scoring code.</p>
       </div>
 
@@ -366,6 +374,7 @@ correct = bool(answer is not None and fmt.answers_match(answer, row[&quot;answer
         <a class="button" href="https://github.com/kirankunapuli/llm-think-small/blob/main/README.md" target="_blank" rel="noopener">Experiment README</a>
         <a class="button ghost" href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/train_sft.py" target="_blank" rel="noopener">Training script</a>
         <a class="button ghost" href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro" target="_blank" rel="noopener">Exact split recipes</a>
+        <a class="button ghost" href="https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces" target="_blank" rel="noopener">Release dataset</a>
       </div>
     </section>
   </main>

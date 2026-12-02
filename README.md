@@ -50,9 +50,18 @@ The [worked examples](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-
 
 ## Reproduce and run
 
+- [Exact released dataset](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/tree/336097ddd7ecf2f8ea0f1c5a3764572c3b068acd) · 6,000 training, 240 validation, and 200 frozen test rows
 - [Split recipes, hashes, and package versions](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro)
 - [Training settings and measured run](https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/blob/main/train_summary.json)
 - [Held-out evaluation evidence](spaces/reasoning-slm-lab/evidence/evaluation.json) and [tuned outputs](spaces/reasoning-slm-lab/evidence/balanced-candidate.json)
+
+Reproduce the four-arm thinking check with the [inference script](build/evaluate_thinking.py). The defaults use the published 40-question sample, its 768-token cap, and batches of 20.
+
+```bash
+hf download kirankunapuli/verified-reasoning-traces test.jsonl --repo-type dataset --local-dir data/release
+hf download kirankunapuli/gemma-4-e2b-think-small-lora adapter_config.json adapter_model.safetensors --local-dir out/released-adapter
+python build/evaluate_thinking.py --adapter out/released-adapter --data data/release/test.jsonl
+```
 
 ```bash
 ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0
