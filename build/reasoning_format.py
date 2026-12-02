@@ -101,12 +101,12 @@ def render_target(steps: list[str], answer: str) -> str:
     )
 
 
-def render_prompt(tokenizer, question: str) -> str:
+def render_prompt(tokenizer, question: str, system: str = SYSTEM_PROMPT) -> str:
     """The chat-template text the model sees before it starts its own turn."""
     tokenizer = text_tokenizer(tokenizer)
     return tokenizer.apply_chat_template(
         [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": question},
         ],
         tokenize=False,
@@ -324,6 +324,13 @@ def normalise_answer(text: str) -> str:
     if _DECORATED_NUMBER_RE.fullmatch(text):
         return re.sub(r"^\$\s*|\s+USD$|,", "", text, flags=re.IGNORECASE)
     return text
+
+
+def format_value_ok(text: str, expected: str) -> bool:
+    """A direct response must be one unadorned number or an ISO-format date."""
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", expected):
+        return re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text) is not None
+    return "," not in text and _NUMBER_RE.fullmatch(text) is not None
 
 
 def answers_match(predicted: str | None, expected: str) -> bool:

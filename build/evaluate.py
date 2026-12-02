@@ -132,9 +132,20 @@ def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_si
     return outputs
 
 
-def score_row(row: dict, text: str) -> dict:
-    ok, reason = fmt.format_ok(text)
-    reasoning, answer = fmt.parse_completion(text)
+DIRECT_PROMPT = (
+    "Solve the quantitative question. Return only the final value as a decimal number "
+    "or a date in YYYY-MM-DD format."
+)
+
+
+def score_row(row: dict, text: str, prompt_style: str = "trace") -> dict:
+    if prompt_style == "direct":
+        reasoning, answer = None, text.strip()
+        ok = fmt.format_value_ok(answer, row["answer"])
+        reason = "ok" if ok else "expected_single_value"
+    else:
+        ok, reason = fmt.format_ok(text)
+        reasoning, answer = fmt.parse_completion(text)
     correct = bool(answer is not None and fmt.answers_match(answer, row["answer"]))
     return {
         "domain": row["domain"],
@@ -195,13 +206,14 @@ def evaluate(args) -> dict:
     model = load_model(args.model, args.adapter, quantize=not args.no_4bit)
 
     delims = fmt.template_delimiters(tokenizer)
-    prompts = [fmt.render_prompt(tokenizer, row["question"]) for row in rows]
+    system = DIRECT_PROMPT if args.prompt_style == "direct" else fmt.SYSTEM_PROMPT
+    prompts = [fmt.render_prompt(tokenizer, row["question"], system=system) for row in rows]
 
     started = time.monotonic()
     completions = generate(model, tokenizer, prompts, args.max_new_tokens, args.batch_size)
     wall = time.monotonic() - started
 
-    items = [score_row(row, text) for row, text in zip(rows, completions, strict=True)]
+    items = [score_row(row, text, args.prompt_style) for row, text in zip(rows, completions, strict=True)]
     n = len(items)
     result = {
         "model": args.model,
@@ -211,6 +223,7 @@ def evaluate(args) -> dict:
         "max_new_tokens": args.max_new_tokens,
         "sampling_seed": args.seed,
         "scorer_version": 2,
+        "prompt_style": args.prompt_style,
         "padding": delims.generation_prefix[-40:],
         "n": n,
         "seconds": round(wall, 1),
@@ -225,7 +238,7 @@ def evaluate(args) -> dict:
         else 0.0,
         "by_domain_strict": by_domain(items, "strict_correct"),
         "by_domain_format": by_domain(items, "format_ok"),
-        "by_domain_tagged_answer": by_domain(items, "correct"),
+        "by_domain_answer": by_domain(items, "correct"),
         "items": items,
     }
     return result
@@ -241,7 +254,7 @@ def compare(args) -> dict:
         raise SystemExit("duplicate questions in a result file")
     if not left_by_q or left_by_q.keys() != right_by_q.keys():
         raise SystemExit("paired evaluation requires the same nonempty set of questions in both arms")
-    for field in ("max_new_tokens", "scorer_version"):
+    for field in ("max_new_tokens", "scorer_version", "prompt_style"):
         if left.get(field) != right.get(field):
             raise SystemExit(f"paired evaluation requires matching {field} in both arms")
     shared = list(left_by_q)
@@ -261,7 +274,9 @@ def compare(args) -> dict:
             [base[i] for i in idx], [tuned[i] for i in idx], seed=args.seed
         )
 
+    answer_metric = "direct_answer" if left.get("prompt_style") == "direct" else "tagged_answer"
     result = {
+        "prompt_style": left.get("prompt_style", "trace"),
         "scorer_version": left.get("scorer_version"),
         "base": {"model": left["model"], "adapter": left["adapter"], "n": left["n"]},
         "tuned": {"model": right["model"], "adapter": right["adapter"], "n": right["n"]},
@@ -270,7 +285,7 @@ def compare(args) -> dict:
         "mcnemar_p": exact_mcnemar(base, tuned),
         "by_domain": per_domain,
         "format_ok": {arm: result["format_ok"] for arm, result in (("base", left), ("tuned", right))},
-        "tagged_answer": {arm: result["answer_correct"] for arm, result in (("base", left), ("tuned", right))},
+        answer_metric: {arm: result["answer_correct"] for arm, result in (("base", left), ("tuned", right))},
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -309,6 +324,7 @@ def main() -> None:
     parser.add_argument("--max-new-tokens", type=int, default=384)
     parser.add_argument("--batch-size", type=int, default=8 if torch.cuda.is_available() else 1)
     parser.add_argument("--seed", type=int, default=13)
+    parser.add_argument("--prompt-style", choices=["trace", "direct"], default="trace")
     parser.add_argument("--no-4bit", action="store_true")
     parser.add_argument(
         "--compare",
