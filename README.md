@@ -12,6 +12,8 @@ The point is not the score. It is that the score is *measurable*: the same held-
 through both arms, the difference is bootstrapped per item, and the interesting failures are
 counted instead of averaged away.
 
+There is a page version of this write-up with a scoring widget: [reasoning-slm-lab](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab).
+
 ## What is here
 
 - `build/reason_data.py` — a generator for four quantitative domains. Each problem is a spec;
@@ -28,6 +30,8 @@ counted instead of averaged away.
 - `build/publish.py` — merge the adapter, fill the model card from the result files, push.
 - `build/to_gguf.sh` — convert the merged checkpoint to GGUF and quantise to Q4_K_M. Needs `cmake`;
   run it after `publish.py`, on the merged directory, in a session that can spare a few GB.
+- `spaces/reasoning-slm-lab/` — the public showcase page: the argument, the tables, and a
+  widget that scores your answer against the verifier. Static HTML/JS, no build step.
 - `notebooks/colab_train.ipynb`, `notebooks/kaggle_train.ipynb` — the free-GPU path end to end:
   data, train, evaluate, publish. Same cells; the Kaggle copy reads its secrets elsewhere and
   pins training to one of the two T4s.

@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Fine-tuning a 2B Gemma model to show checkable reasoning, on one free Kaggle T4: verifier-generated traces, QLoRA, paired evaluation, and the eleven failures that shaped the code.">
+  <title>A reasoning SLM on a free GPU | Kiran Kunapuli</title>
+  <script>
+    try {
+      const saved = localStorage.getItem("reasoning-slm-theme");
+      if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="#main">Reasoning SLM Lab</a>
+    <nav aria-label="Page">
+      <a href="#brief">Brief</a>
+      <a href="#data">Data</a>
+      <a href="#training">Training</a>
+      <a href="#results">Results</a>
+      <a href="#quantised">Quantised</a>
+      <a href="#sandbox">Sandbox</a>
+      <a href="#failures">Failures</a>
+      <a href="#rebuild">Rebuild</a>
+    </nav>
+    <button id="theme" class="theme" type="button" hidden>
+      <span id="theme-icon" aria-hidden="true"></span> <span id="theme-label"></span>
+    </button>
+  </header>
+
+  <main class="wrap" id="main">
+    <header class="paper-intro">
+      <h1>A reasoning SLM on a free GPU</h1>
+      <p class="author">Kiran Kunapuli · Independent engineering project</p>
+      <p>Can a 2B model be taught to show its arithmetic, and can the arithmetic be checked?
+        I generated the training set with a verifier instead of distilling someone else's traces,
+        fine-tuned <code>unsloth/gemma-4-E2B-it</code> with QLoRA on a single free Kaggle T4, and
+        scored base against tuned on the same items with a paired bootstrap.</p>
+      <p>The result is narrow and falsifiable: <b>0 of 200</b> for the base model, <b>157 of 200</b>
+        for the tuned one, and every training row refused or accepted by a program rather than a
+        model. The write-up below covers the data contract, the run, the quantised releases, and
+        the eleven failures that cost the most time.</p>
+      <div class="stats" role="list">
+        <div class="stat" role="listitem"><b>78.5%</b><span>Tuned accuracy on 200 held-out items, against 0.0% for the base model</span></div>
+        <div class="stat" role="listitem"><b>+78.5 pts</b><span>Paired delta, 95% CI +72.5 to +84.0, McNemar p &lt; 0.0001</span></div>
+        <div class="stat" role="listitem"><b>54 min</b><span>One epoch on a free T4, 10.8 GB peak, 24.2M trainable of 4.4B</span></div>
+        <div class="stat" role="listitem"><b>4.6 GB</b><span>q8_0 GGUF that answers exactly like fp16 on every row I scored</span></div>
+      </div>
+    </header>
+
+    <section class="section technical" id="brief" aria-labelledby="brief-title">
+      <div class="section-heading">
+        <h2 id="brief-title">The brief, and what it rules out</h2>
+        <p>An SLM with visible reasoning, built end to end on free compute, with a number that
+          could have come out differently.</p>
+      </div>
+      <p>Distillation is the usual route: take a large model's chains of thought and imitate them.
+        It produces fluent reasoning that nobody can check, and the evaluation becomes a
+        preference argument. This project takes the opposite constraint. Every target is produced
+        by a generator that also emits the spec, and a separate verifier recomputes the answer
+        from that spec. A row exists only if the two agree, so the label is falsifiable, and
+        correctness is a program's opinion rather than mine.</p>
+      <p>The task family is deliberately arithmetic: four kinds of quantitative question where the
+        trace has two to nine steps and every step is a number. That makes the failure mode
+        visible. A wrong answer comes with a trace you can read, and the step where it went wrong
+        is usually one line.</p>
+      <figure class="diagram">
+        <figcaption>What happens to a question, from generation to a scored answer</figcaption>
+        <ol class="flow">
+          <li><b>Draw a spec</b><span>Domain, products, quantities, rate, date, holidays</span></li>
+          <li><b>Emit the trace</b><span>Template walks the spec, one arithmetic step per line</span></li>
+          <li><b>Verify</b><span>Independent recompute from the spec; disagree means drop the row</span></li>
+          <li><b>Mask and train</b><span>Prompt tokens at −100; only the trace and answer carry loss</span></li>
+          <li><b>Score paired</b><span>Base and tuned answer the same items; resample items, not runs</span></li>
+        </ol>
+      </figure>
+      <p>What it cannot do is generalise the reasoning itself. Four templates teach a rhythm —
+        restate, compute, accumulate, round, announce — and the model will apply that rhythm to
+        questions it cannot compute. That is why the headline number is a paired comparison on the
+        same synthetic distribution, not a benchmark score, and why the release notes say so.</p>
+    </section>
+
+    <section class="section technical" id="data" aria-labelledby="data-title">
+      <div class="section-heading">
+        <h2 id="data-title">Data: a generator, a verifier, and a masking rule</h2>
+        <p>6,000 training rows, 240 validation, 600 test, all regenerated by one script with a
+          seed. About 2.7M tokens.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <caption>The four domains, and what makes each one awkward</caption>
+          <thead>
+            <tr><th>Domain</th><th>The question</th><th>Where it breaks</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>tiered_pricing</code></td><td>One to six line items, quantity tiers, a discount, then tax</td><td>Order of operations; tier boundaries; rounding at each stage</td></tr>
+            <tr><td><code>unit_chain</code></td><td>km → mi → ft, then a margin and a flat fee</td><td>Rounding between conversions compounds</td></tr>
+            <tr><td><code>business_days</code></td><td>N working days after a date, weekends and 2026 holidays excluded</td><td>Counting is not arithmetic; this is the weak domain</td></tr>
+            <tr><td><code>rate_allocation</code></td><td>Split an amount by weights, floor to cents, give the remainder to the largest line</td><td>Remainder assignment must be exact</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Prompt and target are tokenised separately, so the mask cannot drift when a BPE merge
+        crosses the boundary. Everything before the model's turn is masked:</p>
+      <div class="chips">
+        <span class="chip mask">&lt;bos&gt;</span>
+        <span class="chip mask">system</span>
+        <span class="chip mask">question</span>
+        <span class="chip">&lt;reasoning&gt;</span>
+        <span class="chip tgt">step 1</span>
+        <span class="chip tgt">step 2</span>
+        <span class="chip tgt">&lt;answer&gt;</span>
+        <span class="chip eot">&lt;turn|&gt;</span>
+      </div>
+      <p class="chips-note">Struck-through chips carry −100. The terminator is recovered from the
+        chat template by diffing a marker string, not hard-coded, so a template change cannot
+        silently train a model that never stops.</p>
+      <p>Rows that do not fit 768 tokens raise instead of truncating: a truncated row teaches the
+        model to ramble and drop the answer. The builder prints the skip rate and aborts if it is
+        not small. On the shipped set it is 0.00%, p95 length 522 tokens.</p>
+    </section>
+
+    <section class="section technical" id="training" aria-labelledby="training-title">
+      <div class="section-heading">
+        <h2 id="training-title">Training on a free T4</h2>
+        <p>One epoch, one GPU, no paid tier. The interesting part is what the free card forced.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <caption>The run, as recorded in <code>out/tuned/train_summary.json</code></caption>
+          <thead><tr><th></th><th></th></tr></thead>
+          <tbody>
+            <tr><td>Base</td><td><code>unsloth/gemma-4-E2B-it</code>, 4-bit, text-only load</td></tr>
+            <tr><td>Adapter</td><td>LoRA r=16, α=32, dropout 0.05, 24,158,208 trainable (0.55%)</td></tr>
+            <tr><td>Schedule</td><td>1 epoch, 375 steps, lr 2e-4, seq len 768, effective batch 16</td></tr>
+            <tr><td>Hardware</td><td>Kaggle T4 16 GB, peak VRAM 10.8 GB, 54.2 minutes</td></tr>
+            <tr><td>Dtype</td><td>float16 requested, float32 after Unsloth overrode it on Turing</td></tr>
+            <tr><td>Loss</td><td>Response-only; prompt masked, terminator included</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Two constraints shaped that table. Turing has no bf16, and fp16 overflows this
+        checkpoint, so Unsloth substitutes float32 — roughly triple the activation memory — and the
+        batch had to become 1 with 16 accumulation steps to keep the effective batch at 16. The
+        second is subtler: Gemma 4 E2B shares KV state across layers, so gradient checkpointing's
+        <code>use_cache=False</code> corrupts it. The run has to go through Unsloth's loader, not
+        for speed but because that loader patches the shared layers. Separately, a plain
+        transformers path is kept in the repository as a fallback.</p>
+      <div class="example-grid">
+        <figure class="example">
+          <figcaption>What the model is trained to emit</figcaption>
+          <pre><code>&lt;reasoning&gt;
+Line 1: 750 x 3.75 x 0.85 tier = 750 x 3.1875 = 2390.63
+Line 2: 40 x 49.5 = 1980.00
+Line 3: 750 x 185 x 0.85 tier = 750 x 157.25 = 117937.50
+Line 4: 100 x 0.018 x 0.92 tier = 100 x 0.0166 = 1.66
+Subtotal = 122309.79
+Discount 5% of 122309.79 = 6115.49
+Net after discount = 116194.30
+Tax 7.5% of 116194.30 = 8714.57
+Total = 116194.30 + 8714.57 = 124908.87
+&lt;/reasoning&gt;
+&lt;answer&gt;
+124908.87
+&lt;/answer&gt;</code></pre>
+        </figure>
+        <figure class="example">
+          <figcaption>The scoring rule: exact, after normalising digits</figcaption>
+          <pre><code>def verify_row(row) -&gt; bool:
+    """Recompute from the spec, not from the trace."""
+    expected = recompute(row["spec"])
+    return normalise(row["answer"]) == normalise(expected)
+
+# 2331.86 vs 2331.88  -&gt; False
+# "1,24908.87" vs "124908.87" -&gt; True
+# 2026-04-01 vs 2026-04-06 -&gt; False</code></pre>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section technical" id="results" aria-labelledby="results-title">
+      <div class="section-heading">
+        <h2 id="results-title">Results, with the interval attached</h2>
+        <p>Base and tuned saw identical items. The gain is the paired delta, and the paired delta
+          is what the release claims.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <caption>200 shared held-out items, greedy decoding, exact match after normalisation</caption>
+          <thead><tr><th></th><th>Accuracy</th><th>95% CI</th><th>Items won</th></tr></thead>
+          <tbody>
+            <tr><td>Base</td><td>0.0%</td><td>0.0–1.9%</td><td>0</td></tr>
+            <tr><td>Tuned</td><td>78.5%</td><td>72.3–83.6%</td><td>157</td></tr>
+            <tr><td>Paired delta</td><td><b>+78.5 pts</b></td><td>+72.5 to +84.0</td><td>p &lt; 0.0001</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A zero for the base model is not an accident of sampling: the untuned checkpoint explains
+        arithmetic in the right format and lands on the wrong number, so exact match scores none of
+        it. That is the gap the fine-tune closes, and it is why the comparison is on this
+        distribution rather than a general benchmark.</p>
+      <p>The aggregate hides the shape of the capability. Per domain, six held-out rows each, from
+        the f16 GGUF:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Domain</th><th>Rows correct</th><th>What the misses looked like</th></tr></thead>
+          <tbody>
+            <tr><td><code>tiered_pricing</code></td><td>6 / 6</td><td>—</td></tr>
+            <tr><td><code>rate_allocation</code></td><td>6 / 6</td><td>—</td></tr>
+            <tr><td><code>unit_chain</code></td><td>4 / 6</td><td>A rounding drift: 55360.75 for 55368.45</td></tr>
+            <tr><td><code>business_days</code></td><td>1 / 6</td><td>Dates two to five days early, e.g. 2026-04-01 for 2026-04-06</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Business-day counting is the weak domain and the released card says so. Counting is not
+        arithmetic: the trace is plausible, the number of skipped holidays is not. Anything that
+        needs a calendar should not trust this model, and the 78.5% is carried by the three
+        domains it handles.</p>
+    </section>
+
+    <section class="section technical" id="quantised" aria-labelledby="quantised-title">
+      <div class="section-heading">
+        <h2 id="quantised-title">Quantising it changed the answer</h2>
+        <p>A GGUF is the difference between a checkpoint someone can load and a model someone can
+          try. It is also where arithmetic quietly dies.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <caption>24 held-out rows, six per domain, greedy, identical prompts</caption>
+          <thead><tr><th>File</th><th>Size</th><th>Strict match</th><th>vs f16</th></tr></thead>
+          <tbody>
+            <tr><td><code>model-f16.gguf</code></td><td>8.7 GB</td><td>17 / 24</td><td>—</td></tr>
+            <tr><td><code>model-q8_0.gguf</code></td><td>4.6 GB</td><td>17 / 24</td><td>same rows right, same rows wrong</td></tr>
+            <tr><td><code>model-Q4_K_M.gguf</code></td><td>3.2 GB</td><td>13 / 24</td><td>4 rows lost to 6, 3.43 → 3.31, 937.51 → 937.50</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The 4-bit file is 30% smaller and rewrites numbers. <code>2331.86</code> for
+        <code>2331.88</code>, <code>149559.38</code> for <code>127153.69</code>,
+        <code>937.50</code> for <code>937.51</code>. The reasoning stays fluent the whole time,
+        which is exactly the failure a reader cannot catch. So q8_0 is the published default: half
+        the bytes of fp16, and the same verdict on all 48 rows scored.</p>
+      <p>Two operational details worth knowing before you load it. The turn terminator is
+        <code>&lt;turn|&gt;</code> but it is not the model's EOS token, so a client that keeps
+        decoding runs straight into a second <code>&lt;reasoning&gt;</code> block. And the chat
+        template already begins with <code>&lt;bos&gt;</code>; pass the rendered prompt verbatim or
+        you will score the model on a shape it never trained on.</p>
+      <p>This page is static on purpose: a 2B model does not answer in a free CPU Space, and a demo that times out teaches a reader less than the numbers above. The sandbox grades answers to real held-out rows; the model itself runs from the Hub in one command.</p>
+      <div class="example">
+        <figcaption>Run it without a Python environment</figcaption>
+        <pre><code>ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0</code></pre>
+      </div>
+    </section>
+
+    <section class="section technical" id="sandbox" aria-labelledby="sandbox-title">
+      <div class="section-heading">
+        <h2 id="sandbox-title">Try the scoring rule</h2>
+        <p>The verifier is the whole argument for this dataset, so here it is as a widget. Pick a
+          row, read the trace, and type what the model could have answered.</p>
+      </div>
+      <div class="sandbox">
+        <div class="workbench">
+          <div class="control-panel">
+            <label for="row">Held-out row</label>
+            <select id="row"></select>
+            <p class="request" id="question"></p>
+            <label for="answer">Final answer</label>
+            <input id="answer" class="lab-input" autocomplete="off" spellcheck="false" aria-describedby="answer-hint">
+            <button class="button" id="check" type="button">Score it</button>
+            <p class="chips-note" id="answer-hint">Try the true value, then a near miss: the rule is exact match
+              after normalising digits, so 2331.86 and 2331.88 are different answers and only one
+              of them trains.</p>
+          </div>
+          <div class="inspection">
+            <div>
+              <h3>Reference trace</h3>
+              <pre id="trace"></pre>
+            </div>
+            <div>
+              <h3>Verifier</h3>
+              <pre id="verdict"></pre>
+            </div>
+          </div>
+        </div>
+        <div class="verdict" id="verdict-bar" data-state="hold" role="status">
+          <span class="out" id="verdict-out">waiting</span>
+          <span id="verdict-text">Choose a row and score an answer.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section technical" id="failures" aria-labelledby="failures-title">
+      <div class="section-heading">
+        <h2 id="failures-title">The failures this repository is built around</h2>
+        <p>Eleven traps, each one now a guard and, in most cases, a test. Six of them produce a
+          model that trains, reports a healthy loss, and is wrong.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <caption>Symptom, cause, and what the code does about it</caption>
+          <thead><tr><th>#</th><th>Symptom</th><th>Cause</th><th>Guard</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>Loss falls, answers drift to the question's numbers</td><td>BPE merge crossed the prompt/target boundary, so the mask started a token early</td><td>Tokenise separately; a test uses a tokenizer with a deliberately shorter joint encoding</td></tr>
+            <tr><td>2</td><td>Model rambles and never emits <code>&lt;answer&gt;</code></td><td>Truncation cut the answer block out of the target</td><td>Over-long rows raise; the builder reports and bounds the skip rate</td></tr>
+            <tr><td>3</td><td>Loss fine, model never stops</td><td>Target did not end with the model's own terminator</td><td>Terminator diffed out of the chat template</td></tr>
+            <tr><td>4</td><td>Trainer refuses: bf16 needs compute capability 8.0</td><td><code>is_bf16_supported()</code> reports emulation as support on a T4</td><td>Dtype chosen from compute capability</td></tr>
+            <tr><td>5</td><td>Config kwargs silently ignored</td><td>TRL renamed <code>max_seq_length</code> and <code>warmup_ratio</code> across majors</td><td>Kwargs mapped against the installed signature; drops are printed</td></tr>
+            <tr><td>6</td><td>llama.cpp dies on <code>&lt;image_soft_token&gt;</code></td><td>Fast tokenizer saved without <code>tokenizer.model</code>; llama.cpp fell back to the slow vocab path</td><td>Merge copies upstream tokenizer files byte for byte</td></tr>
+            <tr><td>7</td><td>Healthy loss, noise logits</td><td><code>use_cache=False</code> corrupts Gemma 4 E2B's shared KV state</td><td>Train through Unsloth's loader, which patches the shared layers</td></tr>
+            <tr><td>8</td><td>Previously fixed behaviour returns</td><td><code>pip install unsloth</code> pins the stack it patches; upgrading removes the patches</td><td>Install once, leave the pins; plain backend exists for when they conflict</td></tr>
+            <tr><td>9</td><td><code>binascii.Error: Incorrect padding</code></td><td><code>FastModel</code> returns a processor, and a bare string is read as an image source</td><td><code>text_tokenizer()</code> unwraps <code>processor.tokenizer</code>; a fake processor raises the real error in tests</td></tr>
+            <tr><td>10</td><td>OOM at the batch size that fit before</td><td>Unsloth substitutes float32 for Gemma 4 on Turing, tripling activation memory</td><td>Dtype printed after the trainer exists; batch 1 × accumulation 16</td></tr>
+            <tr><td>11</td><td>Slower, sometimes OOM-prone run</td><td>Unsloth patches at import time, so importing TRL first loses the patches</td><td><code>--backend</code> read off <code>sys.argv</code> before argparse; Unsloth imported first</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The pattern is worth stating plainly: every one of these produced a plausible-looking run.
+        None of them produced an error message near its cause. The preflight that encodes forty rows
+        with the checkpoint's own tokenizer and prints the recovered markers — added after the
+        processor bug cost a full weight download — is the cheapest of the guards and the one that
+        would have caught three of them.</p>
+    </section>
+
+    <section class="section technical" id="rebuild" aria-labelledby="rebuild-title">
+      <div class="section-heading">
+        <h2 id="rebuild-title">Rebuilding it</h2>
+        <p>Code, data, weights and adapter are public. The free path is a Kaggle notebook with two
+          secrets and about an hour of wall clock.</p>
+      </div>
+      <div class="example">
+        <figcaption>Local smoke test, no GPU, a few minutes</figcaption>
+        <pre><code>git clone https://github.com/kirankunapuli/llm-think-small
+cd llm-think-small
+python build/reason_data.py --out data --n 6000 --valid 240 --test 600
+python build/train_sft.py --backend plain --model google/gemma-3-270m-it --check-format --limit 24
+python build/train_sft.py --backend plain --model google/gemma-3-270m-it --limit 24 --max-len 512</code></pre>
+      </div>
+      <ul class="release-list">
+        <li><a href="https://github.com/kirankunapuli/llm-think-small">Code</a> — generator, verifier, trainers, evaluator, GGUF script, 89 tests</li>
+        <li><a href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small">Merged model</a> — q8_0 and Q4_K_M GGUFs, model card with the paired result</li>
+        <li><a href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora">LoRA adapter</a> — 24.2M parameters, r=16</li>
+        <li><a href="https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces">Dataset</a> — 6,000 verified traces with their specs</li>
+      </ul>
+      <p>There is a deliberate omission in the release: no claim beyond these four domains. The
+        dataset is a behaviour primer, not knowledge. A reader who wants to know whether the model
+        can reason will find the answer in the per-domain table above, where the calendar domain
+        scores 1 out of 6.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <p>Independent project. Synthetic data only, no company affiliation.</p>
+    <p><a href="#main" class="totop">Back to top</a></p>
+  </footer>
+
+  <script src="lab.js"></script>
+</body>
+</html>
