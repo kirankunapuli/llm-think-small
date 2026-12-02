@@ -249,25 +249,100 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
     <section class="section technical" id="failures" aria-labelledby="failures-title">
       <div class="section-heading">
         <h2 id="failures-title">What I learned</h2>
-        <p>What the experiment taught me.</p>
+        <p>Two held-out rows, the exact model outputs, and the code that scored them.</p>
       </div>
-      <p>The tuned model got the format right on 199 questions and still missed 48 final answers.
-        Inspecting the working made those mistakes easier to diagnose. Business-day counting was
-        the hardest task. A next test would hold out new rules and independently check individual
-        steps to see which procedures transfer.</p>
-      <div class="table-wrap">
-        <table>
-          <caption>Implementation details that carry through training and inference</caption>
-          <thead><tr><th scope="col">Component</th><th scope="col">How it works</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Data</th><td>State tier rates, rounding and remainder rules in the question. Group equivalent specs before splitting.</td></tr>
-            <tr><th scope="row">Response loss</th><td>Keep the prompt visible to attention and mask its labels. Include the turn terminator in the target.</td></tr>
-            <tr><th scope="row">Token budget</th><td>Check rendered length before loading weights. Preserve the final answer tag in every accepted example.</td></tr>
-            <tr><th scope="row">Inference</th><td>Render Gemma's chat template with a single BOS. Stop at the end-of-turn token.</td></tr>
-            <tr><th scope="row">GGUF conversion</th><td>Export Q8_0 directly and stage the output before moving it into place.</td></tr>
-          </tbody>
-        </table>
+
+      <h3>Pass · Weighted allocation</h3>
+      <p>Allocate 1250.00 with weights [4, 4, 7]. Floor each share to cents and give leftover cents
+        out in descending weight order. What does the largest-weight line get?</p>
+      <div class="example-grid">
+        <figure class="example">
+          <figcaption>Tuned output · Test row 3150055</figcaption>
+          <pre><code>&lt;reasoning&gt;
+Total to allocate 1250.00 across weights [4, 4, 7], sum 15
+Share 1: 500000/15 cents, floor to 33333 cents = 333.33.
+Share 2: 500000/15 cents, floor to 33333 cents = 333.33.
+Share 3: 875000/15 cents, floor to 58333 cents = 583.33.
+Unallocated after flooring = 0.01, 1 cents
+Assign remaining cents to the largest weight first: 333.33, 333.33, 583.34
+The largest weight is 7 at index 3, allocated 583.34
+&lt;/reasoning&gt;
+&lt;answer&gt;
+583.34
+&lt;/answer&gt;</code></pre>
+        </figure>
+        <figure class="example">
+          <figcaption>Reference calculation</figcaption>
+          <pre><code>Weight sum = 4 + 4 + 7 = 15
+Floored shares in cents = 33333, 33333, 58333
+Leftover = 125000 − 124999 = 1 cent
+Line 3 gets the cent: 58333 + 1 = 58334
+Expected answer = 583.34
+Format: pass · Exact value: pass</code></pre>
+        </figure>
       </div>
+      <figure class="example">
+        <figcaption>From the allocation solver · floor each share, then sort by descending weight and earlier index</figcaption>
+        <pre><code>exact = [(total * Decimal(w) / Decimal(denominator)) for w in weights]
+floored = [value.quantize(CENT, rounding=&quot;ROUND_FLOOR&quot;) for value in exact]
+remainder_cents = int(((total - sum(floored)) / CENT).to_integral_value(rounding=ROUND_HALF_UP))
+order = sorted(range(len(weights)), key=lambda i: (-weights[i], i))</code></pre>
+      </figure>
+
+      <h3>Fail · Business-day counting</h3>
+      <p>Find the date three working days after 2026-06-26. Exclude weekends and the holidays
+        listed in the test question.</p>
+      <div class="example-grid">
+        <figure class="example">
+          <figcaption>Tuned output · Test row 3100083</figcaption>
+          <pre><code>&lt;reasoning&gt;
+Start 2026-06-26, a Sunday
+2026-06-27 to 2026-06-29: 3 workdays, 0 weekend days, 0 weekday holidays. Counted 3 of 3 workdays.
+Advanced 3 working days from 2026-06-26 to 2026-06-29
+&lt;/reasoning&gt;
+&lt;answer&gt;
+2026-06-29
+&lt;/answer&gt;</code></pre>
+        </figure>
+        <figure class="example">
+          <figcaption>Reference calculation · first error is the starting weekday</figcaption>
+          <pre><code>2026-06-26 is Friday. Start counting the next day.
+2026-06-27 Saturday → skip
+2026-06-28 Sunday   → skip
+2026-06-29 Monday   → day 1
+2026-06-30 Tuesday  → day 2
+2026-07-01 Wednesday → day 3
+Expected answer = 2026-07-01
+Format: pass · Exact value: fail</code></pre>
+        </figure>
+      </div>
+      <p>The model labeled Friday as Sunday and counted both weekend days. Business-day questions
+        scored 24/50 overall.</p>
+
+      <h3>How the run scores those outputs</h3>
+      <figure class="example">
+        <figcaption>Tagged trace scorer · strict success requires both checks</figcaption>
+        <pre><code>ok, reason = fmt.format_ok(text)
+reasoning, answer = fmt.parse_completion(text)
+correct = bool(answer is not None and fmt.answers_match(answer, row[&quot;answer&quot;]))
+# Scored field
+"strict_correct": bool(ok and correct)</code></pre>
+      </figure>
+      <p>Both examples pass the tag check. Across the full run, 199/200 passed format and
+        152/200 passed the combined check. The scorer compares the final value with the solver.
+        Intermediate calculations are available for inspection.</p>
+      <figure class="example">
+        <figcaption>Training command · run from the repository root</figcaption>
+        <pre><code>python build/train_sft.py --train out/reasoning-v2/train.jsonl \
+  --valid out/reasoning-v2/valid.jsonl --out out/reasoning-v2/adapter \
+  --batch-size 2 --grad-accum 8 \
+  --compute-dtype bfloat16 --save-steps 125 --log-every 10</code></pre>
+      </figure>
+      <p>6,000 training rows · 240 validation rows · 375 steps · 0 rows skipped · 13.11 GiB peak CUDA allocation.</p>
+      <p class="references"><a href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/reason_data.py#L216" target="_blank" rel="noopener">Calendar and allocation solvers</a> ·
+        <a href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/evaluate.py#L149" target="_blank" rel="noopener">Scorer source</a> ·
+        <a href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/blob/main/train_summary.json" target="_blank" rel="noopener">Run log and settings</a> ·
+        <a href="evidence/balanced-candidate.json" target="_blank" rel="noopener">Full questions and outputs</a></p>
     </section>
 
     <section class="section technical" id="rebuild" aria-labelledby="rebuild-title">
