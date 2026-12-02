@@ -25,7 +25,7 @@
       <a href="#results">Results</a>
       <a href="#quantised">Quantised</a>
       <a href="#sandbox">Sandbox</a>
-      <a href="#failures">Lessons</a>
+      <a href="#failures">Worked examples</a>
       <a href="#rebuild">Rebuild</a>
     </nav>
     <button id="theme" class="theme" type="button" hidden>
@@ -53,11 +53,10 @@
     <section class="section technical" id="brief" aria-labelledby="brief-title">
       <div class="section-heading">
         <h2 id="brief-title">The experiment</h2>
-        <p>Can a small language model learn to show its working on arithmetic problems?</p>
+        <p>From a problem specification to a scored answer.</p>
       </div>
-      <p>I started with Gemma 4 E2B and four task families where a program can compute the reference answer.
-        A Python solver writes each example as it calculates. Supervised fine-tuning teaches the model
-        to emit the steps and final value. Evaluation checks the model's output against the reference.</p>
+      <p><strong>The solver generates the worked solutions and grades the final values.</strong>
+        Gemma generates its own solutions during evaluation.</p>
       <figure class="diagram">
         <figcaption>What happens to a question, from generation to a scored answer</figcaption>
         <ol class="flow">
@@ -69,17 +68,9 @@
         </ol>
       </figure>
       <h3>Why turn off built-in thinking?</h3>
-      <p>I set <code>enable_thinking=False</code> for both models to test what the LoRA adapter
-        adds when Gemma answers in its ordinary response. During training, the adapter learns
-        from the solver’s worked steps, final value, and turn terminator. During evaluation,
-        the model works from the prompt alone. The solver supplies the reference answer for scoring.</p>
-      <p>The result is a model that shows its work on these four task families, with
-        152 correct, properly formatted answers out of 200. In the <a href="#failures">worked examples</a>,
-        it assigns a leftover cent correctly and also produces a well-formed calendar trace
-        that counts weekend days.</p>
-      <p>I also <a href="#thinking-check">tested both models with thinking enabled</a>.
-        The tuned model got the same number right with either setting and used about half
-        as many generated tokens with thinking off.</p>
+      <p><strong>Both models use <code>enable_thinking=False</code></strong> to isolate what
+        the adapter adds to Gemma’s ordinary response. The <a href="#thinking-check">inference check</a>
+        measures what changes when thinking is enabled.</p>
     </section>
 
     <section class="section technical" id="data" aria-labelledby="data-title">
@@ -101,8 +92,7 @@
           </tbody>
         </table>
       </div>
-      <p>The training text uses Gemma's own chat template. Response masking assigns −100
-        to prompt labels so the loss applies to the assistant's trace, answer, and turn terminator.</p>
+      <p><strong>Only assistant tokens contribute to the loss.</strong> Prompt labels are masked with −100.</p>
       <div class="chips">
         <span class="chip mask">&lt;bos&gt;</span>
         <span class="chip mask">system</span>
@@ -113,9 +103,8 @@
         <span class="chip tgt">&lt;answer&gt;</span>
         <span class="chip eot">&lt;turn|&gt;</span>
       </div>
-      <p class="chips-note">Struck-through tokens provide context. Only the assistant response contributes to the loss.</p>
-      <p>For each stored example, replay checks that the same solver regenerates the reference trace and value.
-        The split groups equivalent specs together. Tasks share program templates across splits.</p>
+      <p class="chips-note">Struck-through tokens provide context.</p>
+      <p>Replay checks each stored trace and answer. Equivalent specs stay in one split. The four templates are shared across splits.</p>
     </section>
 
     <section class="section technical" id="training" aria-labelledby="training-title">
@@ -135,12 +124,8 @@
           </tbody>
         </table>
       </div>
-      <p>Supervised fine-tuning teaches the model to predict the solver's worked trace, answer,
-        and turn terminator. Unsloth masks the prompt so its tokens carry no loss. LoRA trains
-        low-rank updates, and QLoRA keeps the base weights frozen in 4-bit form.</p>
-      <p>Calendar traces count workdays in each full or partial week. Allocation traces show
-        each share as an exact fraction of cents before rounding down. Each reference ends with
-        the same final-answer format.</p>
+      <p><strong>24.2M adapter parameters trained against a frozen 4-bit base.</strong>
+        Calendar targets count workdays by week. Allocation targets show exact fractions of cents before flooring.</p>
       <div class="example-grid">
         <figure class="example">
           <figcaption>Worked conversion from the solver</figcaption>
@@ -165,12 +150,10 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
     <section class="section technical" id="results" aria-labelledby="results-title">
       <div class="section-heading">
         <h2 id="results-title">Paired evaluation</h2>
-        <p>Both arms receive the same problem. I measure format compliance and compare final values
-          against the solver.</p>
+        <p>Same prompts, greedy decoding, thinking off.</p>
       </div>
-      <p>I froze 200 questions before training, with 50 per domain. Equivalent specifications
-        were excluded from training. Both models received the same prompt and decoded greedily
-        with their built-in thinking mode disabled.</p>
+      <p><strong>152/200 correct in the requested format.</strong> The held-out set was frozen
+        before training, with 50 questions per domain and no equivalent training specs.</p>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Held-out test results">
         <table>
           <caption>Shared held-out test with a 384-token generation budget</caption>
@@ -186,13 +169,11 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
           </tbody>
         </table>
       </div>
-      <p>Strict success requires a reasoning block followed by an answer block and a matching final value.
-        The automatic score leaves intermediate steps for inspection. The base often ran out of room
-        while writing its response, so I also tested what happened with a longer limit.</p>
+      <p><strong>The base hit the 384-token limit on 195/200 questions.</strong> Strict success
+        requires a valid trace followed by the exact final value.</p>
       <h3>What the token budget changes</h3>
-      <p>On the same 40 questions, doubling the generation budget from 384 to 768 tokens increased
-        the base’s correct tagged values from 1 to 8 and strict successes from 0 to 1. The tuned
-        model stayed at 27 strict successes and finished all 40 responses within either budget.</p>
+      <p>On 40 shared questions, doubling the cap to 768 increased the base’s correct tagged
+        values from 1 to 8, with strict success rising from 0 to 1. The tuned model stayed at 27 strict successes.</p>
       <p class="references"><a href="evidence/evaluation.json" target="_blank" rel="noopener">Evaluation summary</a> ·
         <a href="evidence/balanced-base.json" target="_blank" rel="noopener">Base outputs</a> ·
         <a href="evidence/balanced-candidate.json" target="_blank" rel="noopener">Tuned outputs</a> ·
@@ -215,14 +196,12 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
           </tbody>
         </table>
       </div>
-      <p>Thinking changed which questions the tuned model solved. It gained two calendar answers
-        and lost one calendar and one allocation answer. The base with thinking enabled was still
-        in its thinking channel at cutoff on 35/40 questions. That result measures performance
-        within the budget. A larger budget would test native thinking with more room to finish.</p>
-      <p>Both models used the same 4-bit base, greedy decoding, and two batches of 20. Timing
-        covers generation across both batches. Scoring used the visible response, and token
-        counts include the thinking channel.
-        <a href="evidence/thinking-check.json" target="_blank" rel="noopener">Full inference scorecard</a></p>
+      <p><strong>The thinking-enabled base was still thinking at cutoff on 35/40 questions.</strong>
+        A larger budget could change its result. The tuned model gained two calendar answers and
+        lost one calendar and one allocation answer.</p>
+      <p>Greedy decoding on the same 4-bit base, two batches of 20. Timing covers both batches.
+        Scoring uses the visible response. Token counts include thinking.
+        <a href="evidence/thinking-check.json" target="_blank" rel="noopener">Inference scorecard</a></p>
     </section>
 
     <section class="section technical" id="quantised" aria-labelledby="quantised-title">
@@ -285,13 +264,13 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
 
     <section class="section technical" id="failures" aria-labelledby="failures-title">
       <div class="section-heading">
-        <h2 id="failures-title">What I learned</h2>
-        <p>Two held-out rows, the exact model outputs, and the code that scored them.</p>
+        <h2 id="failures-title">Where the model gets it right and wrong</h2>
+        <p>Two held-out answers, with solver references and scoring code.</p>
       </div>
 
-      <h3>Pass · Weighted allocation</h3>
-      <p>Allocate 1250.00 with weights [4, 4, 7]. Floor each share to cents and give leftover cents
-        out in descending weight order. What does the largest-weight line get?</p>
+      <h3>Pass · The leftover cent goes to the right line</h3>
+      <p><strong>583.34 is correct.</strong> For 1250.00 split by [4, 4, 7], flooring leaves one cent.
+        The model gives it to the line with weight 7.</p>
       <div class="example-grid">
         <figure class="example">
           <figcaption>Tuned output · Test row 3150055</figcaption>
@@ -326,9 +305,9 @@ remainder_cents = int(((total - sum(floored)) / CENT).to_integral_value(rounding
 order = sorted(range(len(weights)), key=lambda i: (-weights[i], i))</code></pre>
       </figure>
 
-      <h3>Fail · Business-day counting</h3>
-      <p>Find the date three working days after 2026-06-26. Exclude weekends and the holidays
-        listed in the test question.</p>
+      <h3>Fail · The model counts the weekend</h3>
+      <p><strong>June 29 is two working days early.</strong> The model calls Friday a Sunday and
+        counts Saturday and Sunday toward the three-day deadline.</p>
       <div class="example-grid">
         <figure class="example">
           <figcaption>Tuned output · Test row 3100083</figcaption>
@@ -353,10 +332,7 @@ Expected answer = 2026-07-01
 Format: pass · Exact value: fail</code></pre>
         </figure>
       </div>
-      <p>The model labeled Friday as Sunday and counted both weekend days. Business-day questions
-        scored 24/50 overall.</p>
-
-      <h3>How the run scores those outputs</h3>
+      <h3>Why both traces pass the format check</h3>
       <figure class="example">
         <figcaption>Tagged trace scorer · strict success requires both checks</figcaption>
         <pre><code>ok, reason = fmt.format_ok(text)
@@ -365,9 +341,8 @@ correct = bool(answer is not None and fmt.answers_match(answer, row[&quot;answer
 # Scored field
 "strict_correct": bool(ok and correct)</code></pre>
       </figure>
-      <p>Both examples pass the tag check. Across the full run, 199/200 passed format and
-        152/200 passed the combined check. The scorer compares the final value with the solver.
-        Intermediate calculations are available for inspection.</p>
+      <p><strong>A valid trace can end in the wrong answer.</strong> The scorer checks the tags and
+        final value. The worked examples show where an intermediate step went wrong.</p>
       <figure class="example">
         <figcaption>Training command · run from the repository root</figcaption>
         <pre><code>python build/train_sft.py --train out/reasoning-v2/train.jsonl \
@@ -375,7 +350,7 @@ correct = bool(answer is not None and fmt.answers_match(answer, row[&quot;answer
   --batch-size 2 --grad-accum 8 \
   --compute-dtype bfloat16 --save-steps 125 --log-every 10</code></pre>
       </figure>
-      <p>6,000 training rows · 240 validation rows · 375 steps · 0 rows skipped · 13.11 GiB peak CUDA allocation.</p>
+      <p><strong>375 steps · 0 rows skipped · 13.11 GiB peak CUDA allocation.</strong></p>
       <p class="references"><a href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/reason_data.py#L216" target="_blank" rel="noopener">Calendar and allocation solvers</a> ·
         <a href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/evaluate.py#L149" target="_blank" rel="noopener">Scorer source</a> ·
         <a href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/blob/main/train_summary.json" target="_blank" rel="noopener">Run log and settings</a> ·
@@ -392,11 +367,6 @@ correct = bool(answer is not None and fmt.answers_match(answer, row[&quot;answer
         <a class="button ghost" href="https://github.com/kirankunapuli/llm-think-small/blob/main/build/train_sft.py" target="_blank" rel="noopener">Training script</a>
         <a class="button ghost" href="https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/tree/main/repro" target="_blank" rel="noopener">Exact split recipes</a>
       </div>
-      <h3>Where RLVR fits</h3>
-      <p>This release uses supervised fine-tuning on solver demonstrations. In reinforcement learning
-        with verifiable rewards (RLVR), the model would generate candidate solutions during training.
-        The solver could supply an exact-answer reward, and an independent checker could reward valid
-        intermediate steps.</p>
     </section>
   </main>
 
