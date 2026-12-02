@@ -100,14 +100,14 @@ Two GGUF files are in this repo, built with `build/to_gguf.sh` from the merged c
 ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0
 ```
 
-| file | size | strict match, first 24 held-out rows |
+| file | size | strict match, 24 rows (6 per domain) |
 | --- | --- | --- |
-| `model-q8_0.gguf` | 4.6 GB | 22/24 — identical answers to f16 |
-| `model-Q4_K_M.gguf` | 3.2 GB | 10/24 |
+| `model-q8_0.gguf` | 4.6 GB | 17/24 — the same right-or-wrong rows as f16 |
+| `model-Q4_K_M.gguf` | 3.2 GB | 13/24 |
 
-Q8_0 is the one to use. Q4_K_M is 30% smaller and gets the arithmetic wrong on most of these
-rows: the reasoning stays plausible, the final figure drifts (`2331.86` for `2331.88`,
-`149559.38` for `127153.69`). Ship q8_0 unless size is the only constraint.
+Q8_0 is the one to use. Q4_K_M is 30% smaller and changes answers: `2331.86` for `2331.88`,
+`149559.38` for `127153.69`, `937.50` for `937.51`. Ship q8_0 unless size is the only
+constraint.
 
 Stop generation at `<turn|>`. It ends the model's turn but is not its EOS token, so a client
 that keeps decoding will run straight into a second `<reasoning>` block. The chat template
@@ -147,6 +147,10 @@ checkpoint and frozen — this is a text fine-tune of a multimodal model.
 - **Exact arithmetic is learned, not computed.** The model reproduces the arithmetic it saw
   patterns of. It is right on this distribution and should not be trusted as a calculator
   outside it.
+- **Business-day arithmetic is the weak domain.** On 6 held-out rows from the f16 GGUF it
+  scored 1/6, landing two to five days off (`2026-04-01` for `2026-04-06`), while tiered
+  pricing and allocation each scored 6/6 and unit chains 4/6 on the same slice. Expect the
+  total to hide this: the headline accuracy is dominated by the three domains it handles.
 - **Dates are 2026.** The holiday calendar in the generator is hard-coded for 2026.
 - **It is a multimodal checkpoint used for text.** Vision and audio weights are still in the
   file and are unchanged; they make the checkpoint larger than a text-only model of the same

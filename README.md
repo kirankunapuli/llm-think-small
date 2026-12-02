@@ -235,18 +235,18 @@ OUTTYPE=f16 bash build/to_gguf.sh out/merged out/gguf               # then Q4_K_
 hf upload kirankunapuli/gemma-4-e2b-think-small out/gguf/model-q8_0.gguf model-q8_0.gguf
 ```
 
-The gap between those two files is not cosmetic. On the first 24 `test.jsonl` rows (all
-`tiered_pricing`), greedy, same prompts:
+The gap between those files is not cosmetic. Six rows per domain, 24 in total, greedy, same
+prompts:
 
-| file | size | strict match |
-| --- | --- | --- |
-| `model-f16.gguf` | 8.7 GB | 22/24 |
-| `model-q8_0.gguf` | 4.6 GB | 22/24, the same two misses |
-| `model-Q4_K_M.gguf` | 3.2 GB | 10/24 |
+| file | size | strict match | `tiered_pricing` 24 rows |
+| --- | --- | --- | --- |
+| `model-f16.gguf` | 8.7 GB | 17/24 | 22/24 |
+| `model-q8_0.gguf` | 4.6 GB | 17/24, same rows | 22/24 |
+| `model-Q4_K_M.gguf` | 3.2 GB | 13/24 | 10/24 |
 
-Q4_K_M keeps the shape of the reasoning and loses the arithmetic: `2331.86` for `2331.88` on
-one row, `149559.38` for `127153.69` on another. For anything numeric, ship q8_0 — half the
-size of f16 with identical answers.
+q8_0 is the one to publish: it gives the same right-or-wrong verdict as f16 on all 48 rows
+scored, at half the bytes. Q4_K_M keeps the shape of the reasoning and loses the
+arithmetic — `2331.86` for `2331.88`, `149559.38` for `127153.69`, `937.50` for `937.51`.
 
 Both files are published, so a client needs no conversion at all:
 
