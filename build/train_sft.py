@@ -63,7 +63,7 @@ def backend_from_argv(argv: list[str]) -> str:
 
 # Unsloth patches transformers and TRL at import time, so it has to be first. Imported here
 # rather than at the top of a function because by the time `main` runs the modules are held.
-if backend_from_argv(sys.argv) == "unsloth":
+if __name__ == "__main__" and backend_from_argv(sys.argv) == "unsloth":
     try:
         import unsloth  # noqa: F401  (patches torch/transformers/trl on import)
     except ImportError:
@@ -84,6 +84,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_io  # noqa: E402
 import reason_data  # noqa: E402
 import reasoning_format as fmt  # noqa: E402
+from model_io import pick_dtype  # noqa: E402
+from reason_data import read_jsonl  # noqa: E402
 
 DEFAULT_MODEL = "unsloth/gemma-4-E2B-it"
 
@@ -98,11 +100,6 @@ COMPUTE_DTYPES = {
 }
 
 
-def read_jsonl(path: str | Path) -> list[dict]:
-    with open(path, encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
-
-
 def check_rows(rows: list[dict], name: str) -> None:
     """Re-solve every spec and refuse to train on a trace that drifted from its arithmetic."""
     bad = []
@@ -114,19 +111,6 @@ def check_rows(rows: list[dict], name: str) -> None:
         preview = ", ".join(f"seed={seed}:{why}" for seed, why in bad[:5])
         raise SystemExit(f"{name}: {len(bad)} rows fail verification ({preview})")
     print(f"verified {len(rows)} {name} rows against their specs")
-
-
-def pick_dtype() -> torch.dtype:
-    if torch.cuda.is_available():
-        major = torch.cuda.get_device_capability(0)[0]
-        emulated = torch.cuda.is_bf16_supported() and major < 8
-        if emulated:
-            print(
-                "note: is_bf16_supported() is True on this card but it is emulated on "
-                f"compute capability {major}.x; using float16"
-            )
-        return torch.bfloat16 if major >= 8 else torch.float16
-    return torch.float32
 
 
 class TimeBudget(TrainerCallback):
@@ -420,6 +404,8 @@ def main() -> None:
     if not args.no_verify:
         check_rows(rows, "train")
     valid = read_jsonl(args.valid) if args.valid else []
+    if valid and not args.no_verify:
+        check_rows(valid, "validation")
 
     if args.check_format:
         tokenizer = load_check_tokenizer(args.model)

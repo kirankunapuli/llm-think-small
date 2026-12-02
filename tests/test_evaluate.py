@@ -1,6 +1,10 @@
-"""The prompt shape has to match the shape the model was trained on."""
+"""Prompt construction and paired evaluation."""
+
+import json
+from types import SimpleNamespace
 
 import evaluate
+import pytest
 
 
 class _Tokenizer:
@@ -20,3 +24,20 @@ def test_a_template_without_bos_still_gets_one():
 
 def test_a_tokenizer_without_a_bos_token_leaves_it_to_the_tokenizer():
     assert evaluate.needs_special_tokens(_Tokenizer(None), ["hello"]) is True
+
+
+def test_limited_eval_samples_every_domain_in_a_domain_ordered_file():
+    rows = [{"domain": domain, "question": str(i)} for domain in "abcd" for i in range(150)]
+    sample = evaluate.select_rows(rows, 200, seed=13)
+    assert sample == evaluate.select_rows(rows, 200, seed=13)
+    assert all(sum(row["domain"] == domain for row in sample) == 50 for domain in "abcd")
+
+
+@pytest.mark.parametrize("change", [{"question": "different"}, {"gold": "2"}, {"domain": "other"}])
+def test_compare_rejects_inconsistent_pairs(tmp_path, change):
+    row = {"question": "q", "gold": "1", "domain": "pricing"}
+    paths = [tmp_path / arm for arm in ("base.json", "tuned.json")]
+    for path, item in zip(paths, [row, row | change], strict=True):
+        path.write_text(json.dumps({"items": [item]}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="paired evaluation"):
+        evaluate.compare(SimpleNamespace(compare=paths, seed=13))

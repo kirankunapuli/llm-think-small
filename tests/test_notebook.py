@@ -50,18 +50,18 @@ def test_notebook_runs_scripts_through_the_active_interpreter(path):
 
 @pytest.mark.parametrize("path", NOTEBOOKS, ids=IDS)
 def test_notebook_can_read_secrets_on_either_host(path):
-    """A private repo means the clone needs a token, and the two hosts store it differently."""
+    """Optional publishing uses the two hosts’ secret stores."""
     source = _source(path)
     assert "userdata.get" in source, "no Colab secret path"
     assert "kaggle_secrets" in source, "no Kaggle secret path"
-    assert "GH_TOKEN" in source and "HF_TOKEN" in source
+    assert "GH_TOKEN" not in source and "HF_TOKEN" in source
 
 
 def test_the_kaggle_copy_pins_training_to_one_gpu():
     """Two T4s invite DataParallel across Unsloth's patched kernels."""
     source = _source(ROOT / "notebooks" / "kaggle_train.ipynb")
     assert 'os.environ["CUDA_VISIBLE_DEVICES"] = "0"' in source
-    assert source.index("CUDA_VISIBLE_DEVICES") < source.index("import pathlib, shutil, torch")
+    assert source.index("CUDA_VISIBLE_DEVICES") < source.index("import torch")
 
 
 def test_the_kaggle_disk_check_unpacks_disk_usage_correctly(tmp_path):
@@ -97,7 +97,7 @@ def _load_secret_helper(path, monkeypatch, client_name):
     setattr(module, client_name, Client)
     monkeypatch.setitem(sys.modules, "kaggle_secrets", module)
     monkeypatch.setitem(sys.modules, "google.colab", None)
-    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
 
     scope: dict = {"os": __import__("os")}
     exec(source[start:end], scope)
@@ -109,11 +109,11 @@ def _load_secret_helper(path, monkeypatch, client_name):
 def test_secret_helper_reads_kaggle_secrets(path, monkeypatch, client_name):
     """Kaggle's class is `UserSecretsClient`; a wrong name fails silently and breaks the clone."""
     secret = _load_secret_helper(path, monkeypatch, client_name)
-    assert secret("GH_TOKEN") == "value-of-GH_TOKEN"
+    assert secret("HF_TOKEN") == "value-of-HF_TOKEN"
 
 
 @pytest.mark.parametrize("path", NOTEBOOKS, ids=IDS)
 def test_secret_helper_prefers_the_environment(path, monkeypatch):
     secret = _load_secret_helper(path, monkeypatch, "UserSecretsClient")
-    monkeypatch.setenv("GH_TOKEN", "from-env")
-    assert secret("GH_TOKEN") == "from-env"
+    monkeypatch.setenv("HF_TOKEN", "from-env")
+    assert secret("HF_TOKEN") == "from-env"

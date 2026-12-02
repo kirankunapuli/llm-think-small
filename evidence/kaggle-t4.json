@@ -1,0 +1,21 @@
+{
+  "run": "Original Kaggle T4 experiment",
+  "date": "2026-12-02",
+  "training_summary": "https://huggingface.co/kirankunapuli/gemma-4-e2b-think-small-lora/blob/923e4e773e831cbb4f7527f26020f0a9189d1710/train_summary.json",
+  "data_revision": "https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/tree/82085bdf8166a5ef2b25674d8c655a6fa12977bc",
+  "pre_audit_source": "https://github.com/kirankunapuli/llm-think-small/tree/9a0e0b9f1035fcb06773f2f2df40be9ab3a4feab",
+  "evaluation": {
+    "source": "Aggregate counts captured in the Kaggle notebook's publishing output. Item-level generation records were unavailable during review.",
+    "selection": "First 200 rows of the original test.jsonl, in file order",
+    "domain_counts": {
+      "tiered_pricing": 150,
+      "unit_chain": 50
+    },
+    "base_strict_successes": 0,
+    "adapter_strict_successes": 157,
+    "paired_delta_percentage_points": 78.5,
+    "paired_bootstrap_95_ci_percentage_points": [72.5, 84.0],
+    "max_new_tokens": 384,
+    "decoding": "greedy"
+  }
+}

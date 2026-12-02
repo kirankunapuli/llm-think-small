@@ -6,110 +6,36 @@ task_categories:
   - text-generation
 tags:
   - reasoning
-  - chain-of-thought
   - synthetic
   - quantitative-reasoning
 ---
 
-# Verified quantitative reasoning traces
+# Solver-generated quantitative reasoning traces
 
-6,000 training rows, 240 validation rows, 600 held-out test rows. Each row is a question, a
-step-by-step working, and the exact answer. The working is not written by a model and then
-checked; it is emitted by the program that computes the answer, so the two cannot disagree.
+Each example includes a question, a worked trace, and its final value. A Python solver computes the answer while writing the steps. Replaying the same implementation catches changes to stored answers or traces. Shared bugs in the solver require independent checks.
 
-## Why this is not distillation
+[Generator and verification code](https://github.com/kirankunapuli/llm-think-small/blob/main/build/reason_data.py) · [Experiment write-up](https://huggingface.co/spaces/kirankunapuli/reasoning-slm-lab)
 
-The usual reasoning dataset is a large teacher's chain of thought, filtered by whether the
-final answer matches. That filter cannot see whether the steps are right. A trace can reach
-the correct total through an invalid step, a wrong intermediate value that cancels, or a
-number pulled from nowhere, and it survives the filter. Training on enough of those teaches a
-model the rhythm of reasoning with none of the discipline.
+| Field | Meaning |
+| --- | --- |
+| `domain` | Pricing, unit conversion, business days, or weighted allocation |
+| `seed` | Seed used to draw the specification within the domain |
+| `question` | Prompt shown to the model |
+| `steps` | Reference solver trace |
+| `answer` | Decimal string or an ISO date |
+| `spec` | Structured solver inputs |
+| `schema_version` | `2` for current generated rows. Absent from the original release. |
 
-Here every problem is a *specification*: a small recipe of named quantities. `solve_*()` reads
-the specification and writes each step as it computes the value. `verify_row()` re-solves from
-the stored specification and compares the answer **and** every step against the record. So the
-data is checkable after the fact, not merely plausible.
+## Current generator
 
-## Schema
-
-One JSON object per line:
-
-| field | type | meaning |
-| --- | --- | --- |
-| `domain` | string | one of `tiered_pricing`, `unit_chain`, `business_days`, `rate_allocation` |
-| `seed` | int | RNG seed that produced the specification |
-| `question` | string | the user turn |
-| `steps` | list[string] | the working, in order, each line an arithmetic statement |
-| `answer` | string | digits only, or `YYYY-MM-DD` for dates |
-| `spec` | object | the named quantities `solve_*` reads; this is what makes re-solving possible |
-
-Plain JSONL, no chat formatting baked in. Rendering is the trainer's job: the target is
-`<reasoning>` body `</reasoning>` followed by `<answer>` value `</answer>`, and the prompt is
-the base model's own chat template. Keeping the format out of the file is what lets the same
-rows train any instruct model without re-generating.
-
-## The four domains
-
-| domain | what it tests | why it is worth a domain |
-| --- | --- | --- |
-| `tiered_pricing` | line items, quantity tiers, discount, tax, money rounded to cents at every step | rounding order changes the answer, so a model that rounds once at the end is detectably wrong |
-| `unit_chain` | a value converted through one to three units, then priced with a margin and a fee | multi-step unit algebra with two places to lose a factor |
-| `business_days` | a date advanced by working days, skipping weekends and 2026 holidays | calendar reasoning with a discrete trap at every boundary |
-| `rate_allocation` | an amount split by weights, floors to cents, remainder to the largest weight | the rounding remainder is the classic case where the naive share is wrong |
-
-## Splits
-
-- `train.jsonl` — 6,000 rows, 1,500 per domain
-- `valid.jsonl` — 240 rows, 60 per domain
-- `test.jsonl` — 600 rows, 150 per domain
-
-Distinctness is enforced by question text across splits, not just inside one. Each split
-draws from its own seed range (train from 17, validation from 500,017, test from 900,017) and
-later splits reject any question an earlier split already used. The seed ranges alone are not
-enough: `business_days` has only 2,464 possible questions, so 183 of the first 600 test
-questions also appeared in the training split. A held-out question the model trained on
-measures nothing.
-
-## Length
-
-Measured with the Gemma 4 tokenizer over the rendered prompt and target:
-
-| | p50 | p95 | max |
-| --- | --- | --- | --- |
-| whole example | 428 | 522 | 558 |
-| target only | 250 | 316 | 345 |
-
-A 768-token budget trains all but a handful of rows. The trainer refuses rows that do not fit
-rather than truncating them, because truncation cuts the `<answer>` block and leaves a row
-that trains the model to ramble and never stop.
-
-## Verify it yourself
+The standard recipe creates 6,000 training rows, 240 validation rows, and 600 test rows, evenly divided among the four domains. It puts equivalent item orderings and weight permutations in the same split by deduplicating canonical specs. Pricing and allocation prompts state the calculation rules. The 2026 closure dates are a fixed list supplied in each calendar question.
 
 ```bash
 python build/reason_data.py --out data --n 6000 --valid 240 --test 600
-python - <<'EOF'
-import json, sys
-sys.path.insert(0, "build")
-import reason_data as rd
-
-rows = [json.loads(line) for line in open("data/train.jsonl")]
-bad = [row for row in rows if not rd.verify_row(row)[0]]
-print(f"{len(bad)} of {len(rows)} rows fail verification")
-EOF
 ```
 
-Generation is deterministic: the same seed produces byte-identical files.
+## Original Kaggle dataset
 
-## Limitations
+The [original dataset revision](https://huggingface.co/datasets/kirankunapuli/verified-reasoning-traces/tree/82085bdf8166a5ef2b25674d8c655a6fa12977bc) used exact question-text deduplication. The original training and test files share no identical question strings, but 57 of the 150 allocation test rows have an equivalent set of weights and total in training when permutation order is ignored. The original pricing questions indicate that a tier applies and omit its multiplier. The historical 200-item Kaggle evaluation covers pricing and unit conversion.
 
-- Four narrow domains. A model trained on this is good at these and will confabulate outside
-  them, in the right format.
-- Answers are exact strings, not explanations; the working is terse arithmetic, not prose
-  reasoning.
-- Holidays are the 2026 US calendar, hard-coded.
-- No adversarial or ambiguous questions: every row has one unambiguous answer by construction.
-
-## Licence
-
-MIT. Generated by [`build/reason_data.py`](build/reason_data.py), which is part of the
-`gemma-4-e2b-think-small` project.
+Both versions share problem templates across splits. They are intended for studying post-training and evaluation on synthetic tasks.

@@ -167,6 +167,11 @@ def test_parse_completion_round_trips():
         ("$13,398.97", "13398.97", True),
         ("13398.97 USD", "13398.97", True),
         ("0.3", "0.30", True),
+        ("1 2", "12", False),
+        ("12 apples", "12", False),
+        ("12%", "12", False),
+        ("1,2", "12", False),
+        ("1000000.001", "1000000", False),
         ("2026-03-10", "2026-03-10", True),
         ("2026-03-11", "2026-03-10", False),
         ("13399", "13398.97", False),
@@ -180,6 +185,15 @@ def test_answers_match(predicted, expected, expected_match):
 
 def test_answers_match_keeps_dates_that_differ_only_in_separator():
     assert not fmt.answers_match("2026/03/10", "2026-03-10")
+
+
+def test_format_rejects_whitespace_only_and_duplicate_blocks():
+    assert fmt.format_ok("<reasoning> \n </reasoning><answer>2</answer>") == (
+        False, "empty_reasoning"
+    )
+    assert fmt.format_ok("<reasoning>work</reasoning><answer>2</answer><answer>3</answer>") == (
+        False, "extra_tags"
+    )
 
 
 def test_render_example_is_the_prompt_plus_the_target_plus_the_terminator(tok, delims):

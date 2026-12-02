@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 REASONING_OPEN = "<reasoning>"
 REASONING_CLOSE = "</reasoning>"
@@ -25,12 +26,13 @@ ANSWER_CLOSE = "</answer>"
 SYSTEM_PROMPT = (
     "You answer quantitative questions exactly. Work through the problem inside "
     "<reasoning></reasoning>, showing every arithmetic step with its numbers. Then give the "
-    "final value inside <answer></answer>, using digits only: no currency symbols, no thousands "
-    "separators, no units."
+    "final value inside <answer></answer>, as a number or YYYY-MM-DD for dates. "
+    "Omit currency symbols, thousands separators and units."
 )
 
 _ANSWER_RE = re.compile(r"<answer>\s*(.*?)\s*</answer>", re.DOTALL)
 _REASONING_RE = re.compile(r"<reasoning>\s*(.*?)\s*</reasoning>", re.DOTALL)
+_TAGS_RE = re.compile(r"</?(?:reasoning|answer)>")
 
 
 @dataclass(frozen=True)
@@ -296,40 +298,41 @@ def format_ok(text: str) -> tuple[bool, str]:
         return False, "unclosed_answer"
     if not open_r < close_r < open_a < close_a:
         return False, "blocks_out_of_order"
-    if close_r == open_r + len(REASONING_OPEN):
+    if not text[open_r + len(REASONING_OPEN):close_r].strip():
         return False, "empty_reasoning"
-    if close_a == open_a + len(ANSWER_OPEN):
+    if not text[open_a + len(ANSWER_OPEN):close_a].strip():
         return False, "empty_answer"
+    if len(_TAGS_RE.findall(text)) != 4:
+        return False, "extra_tags"
+    if (text[:open_r].strip() or text[close_r + len(REASONING_CLOSE):open_a].strip()
+            or text[close_a + len(ANSWER_CLOSE):].strip()):
+        return False, "extra_text"
     return True, "ok"
 
 
-_ANSWER_JUNK = re.compile(r"[^0-9eE.+\-]")
+_NUMBER_PATTERN = r"[+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)"
+_NUMBER_RE = re.compile(_NUMBER_PATTERN)
+_DECORATED_NUMBER_RE = re.compile(
+    r"\$?\s*" + _NUMBER_PATTERN + r"(?:\s+USD)?",
+    re.IGNORECASE,
+)
 
 
 def normalise_answer(text: str) -> str:
-    """Strip the decorations a model adds even when told not to: $, commas, units, spaces."""
-    cleaned = _ANSWER_JUNK.sub("", text.strip())
-    if cleaned.count("-") > 1 or cleaned.count(".") > 1 and "e" not in cleaned.lower():
-        return text.strip()
-    return cleaned
+    """Strip allowed display decorations from a single decimal. Keep other text intact."""
+    text = text.strip()
+    if _DECORATED_NUMBER_RE.fullmatch(text):
+        return re.sub(r"^\$\s*|\s+USD$|,", "", text, flags=re.IGNORECASE)
+    return text
 
 
-def answers_match(predicted: str | None, expected: str, rel_tol: float = 1e-9) -> bool:
-    """Compare two answer strings as numbers, falling back to text equality.
-
-    Numbers, not strings: a model that writes 3750.0 for 3750.00 is right, and a scorer
-    that marks it wrong will report a collapse that did not happen.
-    """
+def answers_match(predicted: str | None, expected: str) -> bool:
+    """Match date strings exactly or compare single decimals without float tolerance."""
     if predicted is None:
         return False
     if predicted.strip() == expected.strip():
         return True
-    try:
-        a = float(normalise_answer(predicted))
-        b = float(expected)
-    except (TypeError, ValueError):
+    number = normalise_answer(predicted)
+    if not (_NUMBER_RE.fullmatch(number) and _NUMBER_RE.fullmatch(expected.strip())):
         return False
-    if a == b:
-        return True
-    scale = max(abs(b), 1e-12)
-    return abs(a - b) / scale <= rel_tol
+    return Decimal(number.replace(",", "")) == Decimal(expected.strip().replace(",", ""))

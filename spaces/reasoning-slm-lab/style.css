@@ -453,3 +453,16 @@ input[type="range"] { width: 100%; margin: 0; padding: 0; accent-color: var(--ch
   background: var(--inset);
 }
 .technical > .example pre { margin-top: .4rem; }
+
+.score-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; }
+.score-controls label { display: grid; min-width: 0; gap: .3rem; }
+.score-controls input { width: min(100%, 15rem); }
+.sandbox .inspection { grid-template-columns: repeat(2, minmax(0, 1fr)); border-left: 0; }
+.sandbox .inspection h3 { margin-top: 0; }
+.sandbox .inspection pre { height: clamp(12rem, 35vw, 20rem); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sandbox .request { max-width: none; }
+.technical summary { margin-top: 1rem; cursor: pointer; font-weight: 650; }
+@media (max-width: 640px) {
+  .sandbox .inspection { grid-template-columns: minmax(0, 1fr); }
+  .table-wrap table { min-width: 0; }
+}

@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
+from itertools import zip_longest
 from pathlib import Path
 
 import torch
@@ -43,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_io  # noqa: E402
 import reasoning_format as fmt  # noqa: E402
 from metrics import exact_mcnemar, paired_bootstrap, rate  # noqa: E402
-from train_sft import pick_dtype, read_jsonl  # noqa: E402
+from reason_data import read_jsonl  # noqa: E402
 
 
 def load_model(model_name: str, adapter: str, quantize: bool):
@@ -59,7 +61,7 @@ def load_model(model_name: str, adapter: str, quantize: bool):
     that produced the adapter is the cheapest way to notice that an adapter is malformed.
     """
     auto = model_io.auto_class(model_name)
-    dtype = pick_dtype()
+    dtype = model_io.pick_dtype()
     kwargs = {"dtype": dtype}
     if quantize and torch.cuda.is_available():
         from transformers import BitsAndBytesConfig
@@ -70,6 +72,8 @@ def load_model(model_name: str, adapter: str, quantize: bool):
             bnb_4bit_compute_dtype=dtype,
             bnb_4bit_use_double_quant=True,
         )
+        kwargs["device_map"] = {"": 0}
+    elif torch.cuda.is_available():
         kwargs["device_map"] = {"": 0}
     try:
         model = auto.from_pretrained(model_name, **kwargs)
@@ -99,7 +103,9 @@ def needs_special_tokens(tokenizer, prompts: list[str]) -> bool:
 
 def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_size: int) -> list[str]:
     device = next(model.parameters()).device
-    special = needs_special_tokens(tokenizer, prompts)
+    pad_id = tokenizer.pad_token_id
+    if pad_id is None:
+        pad_id = tokenizer.eos_token_id
     outputs = []
     for start in range(0, len(prompts), batch_size):
         chunk = prompts[start : start + batch_size]
@@ -108,7 +114,7 @@ def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_si
             return_tensors="pt",
             padding=True,
             truncation=False,
-            add_special_tokens=special,
+            add_special_tokens=needs_special_tokens(tokenizer, chunk),
         ).to(device)
         with torch.inference_mode():
             ids = model.generate(
@@ -116,7 +122,7 @@ def generate(model, tokenizer, prompts: list[str], max_new_tokens: int, batch_si
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
                 num_beams=1,
-                pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
+                pad_token_id=pad_id,
             )
         new = ids[:, enc["input_ids"].shape[1] :]
         outputs.extend(tokenizer.batch_decode(new, skip_special_tokens=True))
@@ -142,7 +148,7 @@ def score_row(row: dict, text: str) -> dict:
         "format_reason": reason,
         "correct": correct,
         "strict_correct": bool(ok and correct),
-        "generated_tokens": len(text.split()),
+        "completion_words": len(text.split()),
     }
 
 
@@ -156,10 +162,29 @@ def by_domain(items: list[dict], key: str) -> dict:
     }
 
 
+def select_rows(rows: list[dict], limit: int, seed: int) -> list[dict]:
+    """Select a reproducible, round-robin sample across the available domains."""
+    if limit < 0:
+        raise ValueError("limit must be nonnegative")
+    if not limit or limit >= len(rows):
+        return rows
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["domain"]].append(row)
+    rng = random.Random(seed)
+    for group in groups.values():
+        rng.shuffle(group)
+    return [
+        row for batch in zip_longest(*(groups[name] for name in sorted(groups)))
+        for row in batch if row is not None
+    ][:limit]
+
+
 def evaluate(args) -> dict:
     rows = read_jsonl(args.data)
-    if args.limit:
-        rows = rows[: args.limit]
+    rows = select_rows(rows, args.limit, args.seed)
+    if not rows:
+        raise SystemExit("evaluation data is empty")
     print(f"{len(rows)} held-out rows from {args.data}")
 
     tokenizer = fmt.text_tokenizer(AutoTokenizer.from_pretrained(args.model))
@@ -170,17 +195,7 @@ def evaluate(args) -> dict:
     model = load_model(args.model, args.adapter, quantize=not args.no_4bit)
 
     delims = fmt.template_delimiters(tokenizer)
-    prompts = [
-        tokenizer.apply_chat_template(
-            [
-                {"role": "system", "content": fmt.SYSTEM_PROMPT},
-                {"role": "user", "content": row["question"]},
-            ],
-            tokenize=False,
-            add_generation_prompt=True,
-        )
-        for row in rows
-    ]
+    prompts = [fmt.render_prompt(tokenizer, row["question"]) for row in rows]
 
     started = time.monotonic()
     completions = generate(model, tokenizer, prompts, args.max_new_tokens, args.batch_size)
@@ -194,6 +209,8 @@ def evaluate(args) -> dict:
         "data": args.data,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "max_new_tokens": args.max_new_tokens,
+        "sampling_seed": args.seed,
+        "scorer_version": 2,
         "padding": delims.generation_prefix[-40:],
         "n": n,
         "seconds": round(wall, 1),
@@ -202,11 +219,13 @@ def evaluate(args) -> dict:
         "answer_correct": rate(sum(1 for i in items if i["correct"]), n),
         "strict_correct": rate(sum(1 for i in items if i["strict_correct"]), n),
         "mean_completion_words": round(
-            sum(i["generated_tokens"] for i in items) / n, 1
+            sum(i["completion_words"] for i in items) / n, 1
         )
         if n
         else 0.0,
         "by_domain_strict": by_domain(items, "strict_correct"),
+        "by_domain_format": by_domain(items, "format_ok"),
+        "by_domain_tagged_answer": by_domain(items, "correct"),
         "items": items,
     }
     return result
@@ -218,12 +237,18 @@ def compare(args) -> dict:
 
     left_by_q = {item["question"]: item for item in left["items"]}
     right_by_q = {item["question"]: item for item in right["items"]}
-    shared = [q for q in left_by_q if q in right_by_q]
-    if not shared:
-        raise SystemExit("the two result files share no questions; were they run on the same split?")
-    missing = len(left_by_q) - len(shared)
-    if missing:
-        print(f"note: {missing} base items have no tuned counterpart; comparing the {len(shared)} shared")
+    if len(left_by_q) != len(left["items"]) or len(right_by_q) != len(right["items"]):
+        raise SystemExit("duplicate questions in a result file")
+    if not left_by_q or left_by_q.keys() != right_by_q.keys():
+        raise SystemExit("paired evaluation requires the same nonempty set of questions in both arms")
+    for field in ("max_new_tokens", "scorer_version"):
+        if left.get(field) != right.get(field):
+            raise SystemExit(f"paired evaluation requires matching {field} in both arms")
+    shared = list(left_by_q)
+    for question in shared:
+        for field in ("domain", "gold"):
+            if left_by_q[question][field] != right_by_q[question][field]:
+                raise SystemExit(f"paired evaluation found a {field} mismatch: {question}")
 
     base = [left_by_q[q]["strict_correct"] for q in shared]
     tuned = [right_by_q[q]["strict_correct"] for q in shared]
@@ -237,12 +262,15 @@ def compare(args) -> dict:
         )
 
     result = {
+        "scorer_version": left.get("scorer_version"),
         "base": {"model": left["model"], "adapter": left["adapter"], "n": left["n"]},
         "tuned": {"model": right["model"], "adapter": right["adapter"], "n": right["n"]},
         "n_shared": len(shared),
         "delta": delta,
         "mcnemar_p": exact_mcnemar(base, tuned),
         "by_domain": per_domain,
+        "format_ok": {arm: result["format_ok"] for arm, result in (("base", left), ("tuned", right))},
+        "tagged_answer": {arm: result["answer_correct"] for arm, result in (("base", left), ("tuned", right))},
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -261,7 +289,7 @@ def compare(args) -> dict:
         f"\npaired delta {delta['delta']:+.3f} "
         f"(95% CI {delta['ci_low']:+.3f} to {delta['ci_high']:+.3f}, "
         f"{delta['tuned_wins']} tuned-only wins vs {delta['base_wins']} base-only, "
-        f"{delta['ties']} ties), exact McNemar p={result['mcnemar_p']:.4f}"
+        f"{delta['ties']} ties), exact McNemar p={result['mcnemar_p']:.3g}"
     )
     for domain, stats in per_domain.items():
         print(
@@ -289,6 +317,8 @@ def main() -> None:
         help="compare two result files instead of evaluating",
     )
     args = parser.parse_args()
+    if args.limit < 0 or args.batch_size < 1 or args.max_new_tokens < 1:
+        parser.error("limit must be nonnegative and batch size and generation budget must be positive")
 
     result = compare(args) if args.compare else evaluate(args)
 

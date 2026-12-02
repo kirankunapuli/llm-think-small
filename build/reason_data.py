@@ -1,15 +1,7 @@
-"""Verified reasoning traces, generated rather than scraped.
+"""Generate quantitative questions and solver traces from structured specifications.
 
-The usual recipe for a reasoning model is to distil a large teacher's chain of thought.
-That works, and it has a property nobody likes: you cannot check whether the working is
-correct, only whether the final answer happens to match. A trace whose steps are wrong but
-whose answer is right teaches the model to be confidently wrong in a plausible rhythm.
-
-This generator inverts it. Each problem is a *specification*: a recipe with named
-quantities. `solve()` is a program that reads the specification and emits the steps as it
-computes them. So the working cannot disagree with the arithmetic, because the working is
-the arithmetic. `verify_row()` re-solves from the stored spec and compares, which is what
-makes the dataset checkable rather than merely large.
+`verify_row()` checks that replay reproduces the recorded trace and answer. Generator
+and verifier use the same solver, so a shared arithmetic bug can survive replay.
 
 Four domains, all quantitative, all with an exact answer:
 
@@ -123,7 +115,7 @@ def solve_tiered(spec: dict) -> tuple[list[str], str]:
 def ask_tiered(spec: dict) -> str:
     lines = [
         f"{item['qty']} x {item['product']} at a list price of {plain(Decimal(item['list_price']))}"
-        f"{'' if Decimal(item['tier_factor']) == 1 else ' with the quantity tier applied'}"
+        f" and a price multiplier of {item['tier_factor']}"
         for item in spec["items"]
     ]
     parts = "; ".join(lines)
@@ -131,7 +123,9 @@ def ask_tiered(spec: dict) -> str:
         f"A quote has {len(spec['items'])} lines: {parts}. "
         f"A {plain(Decimal(spec['discount_pct']))}% discount applies to the subtotal, and "
         f"{plain(Decimal(spec['tax_pct']))}% tax applies to the discounted amount. "
-        f"Round every money amount to two decimals. What is the final total?"
+        "Round the adjusted unit prices to four decimals. Round line totals, "
+        "the discount and the tax to cents. Use half-up rounding throughout. "
+        "What is the final total?"
     )
 
 
@@ -196,7 +190,8 @@ def ask_units(spec: dict) -> str:
         f"Convert {plain(Decimal(spec['value']))} {spec['chain'][0]['from']} as follows: {hops}. "
         f"Keep four decimals on each conversion. Then price the result at "
         f"{plain(Decimal(spec['unit_cost']))} per {spec['chain'][-1]['to']} and add a fixed fee of "
-        f"{plain(Decimal(spec['fixed_fee']))}. Round money to two decimals. What is the total cost?"
+        f"{plain(Decimal(spec['fixed_fee']))}. Round money to two decimals. "
+        "Use half-up rounding throughout. What is the total cost?"
     )
 
 
@@ -297,10 +292,15 @@ def solve_alloc(spec: dict) -> tuple[list[str], str]:
 def ask_alloc(spec: dict) -> str:
     return (
         f"Allocate {money(Decimal(spec['total']))} across {len(spec['weights'])} lines with weights "
-        f"{spec['weights']}. Compute each share exactly, floor to cents, then give the leftover cents "
-        f"to the largest weight first (ties go to the earlier line). "
-        f"What amount does the largest weight receive?"
+        f"{spec['weights']}. Compute each share exactly and floor to cents. "
+        "Distribute leftover cents one per line in descending weight order, breaking ties by "
+        "earlier line. What amount does the first line with the largest weight receive?"
     )
+
+
+def read_jsonl(path: str | Path) -> list[dict]:
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
 
 
 # ---------------------------------------------------------------- registry
@@ -320,6 +320,7 @@ def make_row(domain: str, seed: int) -> dict:
     steps, answer = solve_fn(spec)
     return {
         "domain": domain,
+        "schema_version": 2,
         "seed": seed,
         "question": ask_fn(spec),
         "steps": steps,
@@ -338,7 +339,11 @@ def verify_row(row: dict) -> tuple[bool, str]:
     domain = row["domain"]
     if domain not in DOMAINS:
         return False, "unknown_domain"
-    _, solve_fn, _ = DOMAINS[domain]
+    _, solve_fn, ask_fn = DOMAINS[domain]
+    if row["spec"].get("domain") != domain:
+        return False, "spec_domain_mismatch"
+    if row.get("schema_version") == 2 and row.get("question") != ask_fn(row["spec"]):
+        return False, "question_drift"
     steps, answer = solve_fn(row["spec"])
     if answer != row["answer"]:
         return False, f"answer_drift {row['answer']} vs {answer}"
@@ -347,16 +352,26 @@ def verify_row(row: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
+def split_key(row: dict) -> str:
+    """Group equivalent inputs when line order does not change the requested value."""
+    spec = row["spec"].copy()
+    if row["domain"] == "tiered_pricing":
+        spec["items"] = sorted(spec["items"], key=lambda item: item["product"])
+    if row["domain"] == "rate_allocation":
+        spec["weights"] = sorted(spec["weights"])
+    return json.dumps(spec, sort_keys=True)
+
+
 def build_split(
     domain: str, count: int, seed_base: int, exclude: set[str] | None = None
 ) -> list[dict]:
     """Collect `count` distinct questions, or fail instead of spinning forever.
 
-    Distinctness is by question text, so a domain whose spec space is smaller than the
+    Distinctness is by canonical spec, so a domain whose spec space is smaller than the
     requested count can never satisfy this. Without the guard that mismatch looks like a
     hang rather than a schema bug.
 
-    `exclude` is the questions already used by another split. Disjoint seed ranges are not
+    `exclude` is the canonical specs already used by another split. Disjoint seed ranges are not
     enough on their own: a domain with a few thousand possible questions will collide by
     chance, and a test question that also appears in training reports a score the model did
     not earn.
@@ -372,9 +387,10 @@ def build_split(
             )
         row = make_row(domain, seed)
         seed += 1
-        if row["question"] in seen:
+        key = split_key(row)
+        if key in seen:
             continue
-        seen.add(row["question"])
+        seen.add(key)
         rows.append(row)
     return rows
 
@@ -391,7 +407,11 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     domains = list(DOMAINS)
-    per_domain = max(1, args.n // len(domains))
+    if args.n <= 0 or min(args.valid, args.test) < 0:
+        parser.error("training size must be positive and validation/test sizes nonnegative")
+    if any(size % len(domains) for size in (args.n, args.valid, args.test)):
+        parser.error(f"split sizes must be multiples of {len(domains)} for equal domain counts")
+    per_domain = args.n // len(domains)
 
     splits = {
         "train": {d: per_domain for d in domains},
@@ -421,7 +441,7 @@ def main() -> None:
         with path.open("w", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-        used.update(row["question"] for row in rows)
+        used.update(split_key(row) for row in rows)
         summary[split] = len(rows)
 
     first = splits["train"]

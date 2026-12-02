@@ -7,8 +7,7 @@ the GPU the adapter was trained on; the transformers path stays for everything e
 what was trained.
 
 Numbers in the card come from the result files rather than from the prose, so a rerun cannot
-leave a card claiming a score the run did not produce. A placeholder with no value is left
-visible in the output instead of being silently blanked, which is how stale cards happen.
+leave a card claiming a score the run did not produce. Missing card values stop publication.
 
 Run (after evaluate.py has written results/base.json and results/tuned.json):
 
@@ -29,13 +28,8 @@ import shutil
 import sys
 from pathlib import Path
 
-import torch
-from transformers import AutoTokenizer
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import model_io  # noqa: E402
 from metrics import wilson  # noqa: E402
-from train_sft import pick_dtype  # noqa: E402
 
 TOKENIZER_FILES = (
     "tokenizer.model",
@@ -62,18 +56,19 @@ def copy_tokenizer_files(model_name: str, out: Path) -> list[str]:
     copied = []
     for name in TOKENIZER_FILES:
         target = out / name
-        try:
-            if source.is_dir():
-                origin = source / name
-                if not origin.is_file():
-                    continue
-                shutil.copy2(origin, target)
-            else:
-                from huggingface_hub import hf_hub_download
+        if source.is_dir():
+            origin = source / name
+            if not origin.is_file():
+                continue
+        else:
+            from huggingface_hub import hf_hub_download
+            from huggingface_hub.errors import RemoteEntryNotFoundError
 
-                shutil.copy2(hf_hub_download(model_name, name), target)
-        except Exception:
-            continue
+            try:
+                origin = hf_hub_download(model_name, name)
+            except RemoteEntryNotFoundError:
+                continue
+        shutil.copy2(origin, target)
         copied.append(name)
     return copied
 
@@ -113,7 +108,9 @@ def merge(model_name: str, adapter: str, out: Path, backend: str = "auto") -> No
 
     out.mkdir(parents=True, exist_ok=True)
     if use_unsloth:
-        from unsloth import FastModel
+        from unsloth import FastModel  # isort: skip
+
+        import torch
 
         print(f"merging with Unsloth from adapter {adapter}")
         model, tokenizer = FastModel.from_pretrained(
@@ -123,10 +120,12 @@ def merge(model_name: str, adapter: str, out: Path, backend: str = "auto") -> No
         )
         model.save_pretrained_merged(str(out), tokenizer, save_method="merged_16bit")
     else:
+        import model_io
         from peft import PeftModel
+        from transformers import AutoTokenizer
 
         auto = model_io.auto_class(model_name)
-        dtype = pick_dtype() if torch.cuda.is_available() else torch.float32
+        dtype = model_io.pick_dtype()
         print(f"loading {model_name} as {str(dtype).replace('torch.', '')}")
         model = auto.from_pretrained(model_name, dtype=dtype)
         model = PeftModel.from_pretrained(model, adapter)
@@ -142,7 +141,7 @@ def load_json(path: str) -> dict:
 
 
 def build_context(args) -> dict:
-    ctx = {"BASE_MODEL": args.model}
+    ctx = {"BASE_MODEL": args.model, "DATASET_REPO": getattr(args, "dataset_repo", "") or "unrecorded"}
     if args.train_summary and Path(args.train_summary).exists():
         s = load_json(args.train_summary)
         ctx.update(
@@ -154,6 +153,9 @@ def build_context(args) -> dict:
                 "PEAK_VRAM": f"{s['peak_vram_gb']:.1f}",
                 "MAX_LEN": f"{s['max_len']}",
                 "LORA_R": f"{s['lora']['r']}",
+                "LORA_ALPHA": str(s["lora"].get("alpha", "unrecorded")),
+                "LORA_DROPOUT": str(s["lora"].get("dropout", "unrecorded")),
+                "BACKEND": s.get("backend", "unrecorded"),
             }
         )
     if args.comparison and Path(args.comparison).exists():
@@ -172,7 +174,10 @@ def build_context(args) -> dict:
                 "DELTA_POINTS": f"{d['delta'] * 100:+.1f}",
                 "DELTA_LOW": f"{d['ci_low'] * 100:+.1f}",
                 "DELTA_HIGH": f"{d['ci_high'] * 100:+.1f}",
-                "MCNEMAR_P": f"{c['mcnemar_p']:.4f}",
+                "MCNEMAR_P": f"{c['mcnemar_p']:.3g}",
+                "EVAL_DOMAINS": ", ".join(
+                    f"`{domain}` ({stats['n']})" for domain, stats in c.get("by_domain", {}).items()
+                ) or "unrecorded",
                 "TUNED_WINS": f"{d['tuned_wins']}",
                 "BASE_WINS": f"{d['base_wins']}",
             }
@@ -186,7 +191,7 @@ def render_card(template: str, out: Path, ctx: dict) -> None:
         text = text.replace("{{" + key + "}}", str(value))
     leftover = sorted({part.split("}}")[0] for part in text.split("{{")[1:]})
     if leftover:
-        print(f"warning: card still has unfilled placeholders: {leftover}")
+        raise SystemExit(f"card still has unfilled placeholders: {leftover}")
     out.write_text(text, encoding="utf-8")
     print(f"wrote card to {out}")
 
@@ -196,8 +201,12 @@ def push_folder(folder: Path, repo: str, repo_type: str = "model") -> None:
 
     api = HfApi()
     api.create_repo(repo, repo_type=repo_type, exist_ok=True, private=False)
-    api.upload_folder(folder_path=str(folder), repo_id=repo, repo_type=repo_type)
-    print(f"pushed {repo_type} https://huggingface.co/{repo_type}s/{repo}")
+    api.upload_folder(
+        folder_path=str(folder), repo_id=repo, repo_type=repo_type,
+        ignore_patterns=["checkpoint-*/*", "training_args.bin"],
+    )
+    prefix = "datasets/" if repo_type == "dataset" else ""
+    print(f"pushed {repo_type} https://huggingface.co/{prefix}{repo}")
 
 
 def main() -> None:
@@ -213,7 +222,7 @@ def main() -> None:
     parser.add_argument("--card", default="MODEL_CARD.md")
     parser.add_argument("--dataset-card", default="DATASET_CARD.md")
     parser.add_argument("--comparison", default="results/comparison.json")
-    parser.add_argument("--train-summary", default="out/gemma4-e2b-reasoning/train_summary.json")
+    parser.add_argument("--train-summary", default="", help="defaults to train_summary.json in the adapter directory")
     parser.add_argument("--data", default="data")
     parser.add_argument(
         "--merge-backend",
@@ -224,11 +233,14 @@ def main() -> None:
     parser.add_argument("--no-merge", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="build everything, upload nothing")
     args = parser.parse_args()
+    if args.repo and args.no_merge:
+        parser.error("--repo needs the merged checkpoint; drop --no-merge")
 
     adapter = Path(args.adapter)
     if not (adapter / "adapter_config.json").exists():
         raise SystemExit(f"{adapter} has no adapter_config.json; train first")
     args.model = resolve_base(adapter, args.model)
+    args.train_summary = args.train_summary or str(adapter / "train_summary.json")
 
     ctx = build_context(args)
     print("card values:", json.dumps(ctx, indent=2, sort_keys=True))
@@ -239,9 +251,9 @@ def main() -> None:
         for extra in ("model.safetensors.index.json",):
             if (merged / extra).exists():
                 print(f"note: {extra} present, the checkpoint is sharded")
-        if Path(args.card).exists() and args.repo:
-            render_card(args.card, merged / "README.md", ctx)
-    elif Path(args.card).exists() and args.repo:
+    if args.repo:
+        render_card(args.card, merged / "README.md", ctx)
+    if args.adapter_repo:
         render_card(args.card, adapter / "README.md", ctx)
 
     if args.dataset_repo:
@@ -280,8 +292,6 @@ def main() -> None:
     if args.adapter_repo:
         push_folder(adapter, args.adapter_repo)
     if args.repo:
-        if args.no_merge:
-            raise SystemExit("--repo needs the merged checkpoint; drop --no-merge")
         push_folder(merged, args.repo)
     if not args.repo and not args.adapter_repo and not args.dataset_repo:
         print("note: no repos given, nothing pushed")

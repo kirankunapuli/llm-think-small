@@ -40,6 +40,14 @@ def test_tampered_step_fails_verification():
     assert why == "steps_drift"
 
 
+def test_pricing_contains_tiers_and_question_drift_is_detected():
+    row = rd.make_row("tiered_pricing", 17)
+    for item in row["spec"]["items"]:
+        assert f"price multiplier of {item['tier_factor']}" in row["question"]
+    row["question"] = "different prompt"
+    assert rd.verify_row(row) == (False, "question_drift")
+
+
 def test_answer_is_digits_only():
     for domain in rd.DOMAINS:
         row = rd.make_row(domain, 123)
@@ -74,3 +82,7 @@ def test_splits_do_not_share_questions(tmp_path, monkeypatch):
     assert not questions["train"] & questions["valid"]
     assert not questions["train"] & questions["test"]
     assert not questions["valid"] & questions["test"]
+    specs = {split: {rd.split_key(row) for row in rows} for split, rows in splits.items()}
+    assert not specs["train"] & specs["valid"]
+    assert not specs["train"] & specs["test"]
+    assert not specs["valid"] & specs["test"]

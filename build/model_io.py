@@ -11,6 +11,7 @@ which class to load.
 
 from __future__ import annotations
 
+import torch
 from transformers import (
     AutoConfig,
     AutoModelForCausalLM,
@@ -38,3 +39,16 @@ def auto_class(model_name: str):
     text-only fine-tune trains. Everything else stays on the causal LM path.
     """
     return AutoModelForImageTextToText if is_multimodal(model_name) else AutoModelForCausalLM
+
+
+def pick_dtype() -> torch.dtype:
+    if torch.cuda.is_available():
+        major = torch.cuda.get_device_capability(0)[0]
+        emulated = torch.cuda.is_bf16_supported() and major < 8
+        if emulated:
+            print(
+                "note: is_bf16_supported() is True on this card but it is emulated on "
+                f"compute capability {major}.x; using float16"
+            )
+        return torch.bfloat16 if major >= 8 else torch.float16
+    return torch.float32
