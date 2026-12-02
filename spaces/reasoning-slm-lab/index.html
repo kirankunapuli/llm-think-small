@@ -77,9 +77,9 @@
         152 correct, properly formatted answers out of 200. In the <a href="#failures">worked examples</a>,
         it assigns a leftover cent correctly and also produces a well-formed calendar trace
         that counts weekend days.</p>
-      <p>A follow-up would run the same questions with thinking enabled for both models.
-        That would show how much Gemma’s built-in mode helps on its own and whether the
-        adapter adds value when that mode is available.</p>
+      <p>I also <a href="#thinking-check">tested both models with thinking enabled</a>.
+        The tuned model got the same number right with either setting and used about half
+        as many generated tokens with thinking off.</p>
     </section>
 
     <section class="section technical" id="data" aria-labelledby="data-title">
@@ -197,6 +197,32 @@ frozen 4-bit Gemma weights + trainable LoRA adapter</code></pre>
         <a href="evidence/balanced-base.json" target="_blank" rel="noopener">Base outputs</a> ·
         <a href="evidence/balanced-candidate.json" target="_blank" rel="noopener">Tuned outputs</a> ·
         <a href="evidence/budget-check.json" target="_blank" rel="noopener">Budget-check counts</a></p>
+      <h3 id="thinking-check">Built-in thinking doubled token use at the same tuned score</h3>
+      <p>The tuned model averaged <strong>222 generated tokens with thinking off, versus 458
+        with thinking on</strong>. Both settings scored 27/40. Thinking off used
+        <strong>52% fewer generated tokens</strong> on this sample.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Built-in thinking comparison">
+        <table>
+          <caption>Same 40 questions and a shared 768-token cap, including thinking tokens</caption>
+          <thead><tr><th scope="col">Model</th><th scope="col">Thinking</th><th scope="col">Avg. tokens</th>
+            <th scope="col">Correct tagged values</th><th scope="col">Valid traces</th><th scope="col">Both</th>
+            <th scope="col">Hit cap</th><th scope="col">Generation time</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Base</th><td>Off</td><td>722</td><td>8/40</td><td>2/40</td><td>1/40</td><td>30/40</td><td>115s</td></tr>
+            <tr><th scope="row">Base</th><td>On</td><td>768</td><td>0/40</td><td>0/40</td><td>0/40</td><td>40/40</td><td>111s</td></tr>
+            <tr><th scope="row">Tuned</th><td>Off</td><td><strong>222</strong></td><td>27/40</td><td>40/40</td><td>27/40</td><td>0/40</td><td>74s</td></tr>
+            <tr><th scope="row">Tuned</th><td>On</td><td>458</td><td>27/40</td><td>39/40</td><td>27/40</td><td>1/40</td><td>176s</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Thinking changed which questions the tuned model solved. It gained two calendar answers
+        and lost one calendar and one allocation answer. The base with thinking enabled was still
+        in its thinking channel at cutoff on 35/40 questions. That result measures performance
+        within the budget. A larger budget would test native thinking with more room to finish.</p>
+      <p>Both models used the same 4-bit base, greedy decoding, and two batches of 20. Timing
+        covers generation across both batches. Scoring used the visible response, and token
+        counts include the thinking channel.
+        <a href="evidence/thinking-check.json" target="_blank" rel="noopener">Full inference scorecard</a></p>
     </section>
 
     <section class="section technical" id="quantised" aria-labelledby="quantised-title">
