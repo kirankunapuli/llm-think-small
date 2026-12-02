@@ -1,5 +1,5 @@
 ---
-title: "Think Small: Building an SLM for Reasoning"
+title: Reasoning SLM Lab
 colorFrom: indigo
 colorTo: purple
 sdk: static
@@ -7,7 +7,7 @@ app_file: index.html
 short_description: Gemma 4 E2B fine-tuning and evaluation on a Kaggle T4
 ---
 
-# Think Small: Building an SLM for Reasoning
+# `<think>` small : Building a Reasoning SLM
 
 Kiran Kunapuli's independent project on fine-tuning Gemma 4 E2B with solver-generated arithmetic traces. The page covers response-only QLoRA training, paired evaluation, and a separate quantization smoke test.
 
