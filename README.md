@@ -107,15 +107,20 @@ cost the run before it starts, or silently remove the fixes that make it correct
 
 Nothing below is quoted until a run produced it. `build/publish.py` writes the model card
 straight from `results/comparison.json`, so the published number and the measured number are
-the same file.
+the same file — the table is the 2026-12-02 Kaggle run.
+
+One epoch on 6,000 rows, 375 steps, 54 minutes on a free Kaggle T4, 10.8 GB peak VRAM.
+200 held-out items, greedy decoding, both arms on the same prompts.
 
 | arm | strict accuracy | 95% CI |
 | --- | --- | --- |
-| base | pending first run | — |
-| tuned | pending first run | — |
+| base `unsloth/gemma-4-E2B-it` | 0.0% (0/200) | 0.0–1.9 |
+| tuned + LoRA adapter | 78.5% (157/200) | 72.3–83.6 |
 
-Paired delta, per-domain breakdown, and the exact McNemar p-value land in
-`results/comparison.json` and are printed by `build/evaluate.py --compare`.
+Paired delta **+78.5 points**, bootstrap interval **+72.5 to +84.0**, exact McNemar
+**p < 0.0001**, and the base model wins zero items outright. Per-domain breakdown and the full
+paired record land in `results/comparison.json` and are printed by
+`build/evaluate.py --compare`.
 
 "Strict" means the output parsed as a closed reasoning block followed by an answer block *and*
 the value matched. Prompts are tokenized without an added BOS when the chat template already
@@ -215,6 +220,18 @@ python build/publish.py --adapter out/tuned --merged-out out/merged \
     --train-summary out/tuned/train_summary.json --merge-backend unsloth
 
 bash build/to_gguf.sh out/merged out/gguf   # needs cmake and a llama.cpp build
+```
+
+GGUF is optional, and it is the one step that does not fit a Kaggle session: `/kaggle/working`
+holds about 20 GB, while a 5B checkpoint plus its full-precision GGUF is 20 GB before the
+quantised file exists. `to_gguf.sh` converts straight to `q8_0` and checks free space before it
+starts, so either convert on a machine with disk to spare, or pass `PRUNE_MERGED=1` once the
+merged checkpoint is on the Hub and let the script delete it after conversion:
+
+```bash
+hf download kirankunapuli/gemma-4-e2b-think-small --local-dir out/merged
+bash build/to_gguf.sh out/merged out/gguf
+hf upload kirankunapuli/gemma-4-e2b-think-small out/gguf/model-Q4_K_M.gguf model-Q4_K_M.gguf
 ```
 
 Do not `pip install -U transformers trl` afterwards: Unsloth's Gemma 4 fixes live in the
