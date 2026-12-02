@@ -224,15 +224,39 @@ bash build/to_gguf.sh out/merged out/gguf   # needs cmake and a llama.cpp build
 
 GGUF is optional, and it is the one step that does not fit a Kaggle session: `/kaggle/working`
 holds about 20 GB, while a 5B checkpoint plus its full-precision GGUF is 20 GB before the
-quantised file exists. `to_gguf.sh` converts straight to `q8_0` and checks free space before it
-starts, so either convert on a machine with disk to spare, or pass `PRUNE_MERGED=1` once the
-merged checkpoint is on the Hub and let the script delete it after conversion:
+quantised file exists. `to_gguf.sh` checks free space before it starts, so either convert on a
+machine with disk to spare, or pass `PRUNE_MERGED=1` once the merged checkpoint is on the Hub
+and let the script delete it after conversion:
 
 ```bash
 hf download kirankunapuli/gemma-4-e2b-think-small --local-dir out/merged
-bash build/to_gguf.sh out/merged out/gguf
-hf upload kirankunapuli/gemma-4-e2b-think-small out/gguf/model-Q4_K_M.gguf model-Q4_K_M.gguf
+OUTTYPE=q8_0 QUANT=q8_0 bash build/to_gguf.sh out/merged out/gguf   # 4.6 GB, same answers
+OUTTYPE=f16 bash build/to_gguf.sh out/merged out/gguf               # then Q4_K_M, if you want it
+hf upload kirankunapuli/gemma-4-e2b-think-small out/gguf/model-q8_0.gguf model-q8_0.gguf
 ```
+
+The gap between those two files is not cosmetic. On the first 24 `test.jsonl` rows (all
+`tiered_pricing`), greedy, same prompts:
+
+| file | size | strict match |
+| --- | --- | --- |
+| `model-f16.gguf` | 8.7 GB | 22/24 |
+| `model-q8_0.gguf` | 4.6 GB | 22/24, the same two misses |
+| `model-Q4_K_M.gguf` | 3.2 GB | 10/24 |
+
+Q4_K_M keeps the shape of the reasoning and loses the arithmetic: `2331.86` for `2331.88` on
+one row, `149559.38` for `127153.69` on another. For anything numeric, ship q8_0 — half the
+size of f16 with identical answers.
+
+Both files are published, so a client needs no conversion at all:
+
+```bash
+ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0
+```
+
+Stop generation at `<turn|>`. It is the model's turn terminator but not its EOS token, so a
+client that keeps decoding will continue into a second `<reasoning>` block. `<bos>` is already
+part of the chat template — do not add another one.
 
 Do not `pip install -U transformers trl` afterwards: Unsloth's Gemma 4 fixes live in the
 versions it pins, and upgrading silently removes them.

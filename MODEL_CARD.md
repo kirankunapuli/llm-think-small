@@ -92,6 +92,28 @@ trained to write. Do not pass `enable_thinking=True`: this fine-tune replaces th
 thinking channel with the explicit `<reasoning>` block it was trained on, and the native
 channel adds a header the model has never seen after `<|turn>model`.
 
+### Ollama or llama.cpp, no Python
+
+Two GGUF files are in this repo, built with `build/to_gguf.sh` from the merged checkpoint:
+
+```bash
+ollama run hf.co/kirankunapuli/gemma-4-e2b-think-small:q8_0
+```
+
+| file | size | strict match, first 24 held-out rows |
+| --- | --- | --- |
+| `model-q8_0.gguf` | 4.6 GB | 22/24 — identical answers to f16 |
+| `model-Q4_K_M.gguf` | 3.2 GB | 10/24 |
+
+Q8_0 is the one to use. Q4_K_M is 30% smaller and gets the arithmetic wrong on most of these
+rows: the reasoning stays plausible, the final figure drifts (`2331.86` for `2331.88`,
+`149559.38` for `127153.69`). Ship q8_0 unless size is the only constraint.
+
+Stop generation at `<turn|>`. It ends the model's turn but is not its EOS token, so a client
+that keeps decoding will run straight into a second `<reasoning>` block. The chat template
+already begins with `<bos>` — pass prompts to llama.cpp verbatim rather than letting a wrapper
+add its own special tokens.
+
 ## Training
 
 | | |
